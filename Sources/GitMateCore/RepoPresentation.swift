@@ -1,0 +1,195 @@
+/// What the window shows for a repo, worked out from its state: the sidebar row, the lines and
+/// button titles of the repo view, and the hint bar. Pure functions, so the views hold no rules
+/// of their own and every case is tested on Linux.
+public enum RepoPresentation {
+    /// The sidebar row of a repo (layout › Repo list), apart from its name.
+    public struct Row: Equatable, Sendable {
+        /// The second line: the branch, or why the repo needs a look ("folder missing").
+        public let subtitle: String
+        /// The native count badge; 0 hides it.
+        public let changeCount: Int
+        /// "↑2", "↓3" or "↑1 ↓2" under the badge; nil when in sync.
+        public let aheadBehind: String?
+        /// At most one status glyph on the right.
+        public let glyph: Glyph?
+        /// What VoiceOver reads for the whole row: "git-mate, main, 5 changes, 2 to push".
+        public let accessibilityLabel: String
+        /// The row shows that the repo needs a look: a badge, ahead/behind, "not pushed yet", or a
+        /// ⚠ or ⓧ (also while a spinner covers it). Tests check it equals `RepoItem.needsAttention`.
+        let showsAttention: Bool
+    }
+
+    /// The row's status glyph.
+    public enum Glyph: Equatable, Sendable {
+        /// A spinner: git runs for this repo now.
+        case busy
+        /// Amber ⚠: diverged, or a merge or rebase in progress.
+        case warning
+        /// Red ⓧ: the folder is missing, the status can't be read, it needs approval, or a fetch failed.
+        case error
+    }
+
+    public static func row(
+        name: String, state: RepoState, activity: RepoAction?, problem: Problem?
+    ) -> Row {
+        var subtitle = ""
+        var changeCount = 0
+        var aheadBehind: String?
+        var glyph: Glyph?
+        var notPushed = false
+        var spoken = [name]
+
+        switch state {
+        case .loading:
+            break
+        case .missing:
+            subtitle = Strings.Sidebar.folderMissing
+            glyph = .error
+        case .needsApproval:
+            subtitle = Strings.Sidebar.needsApproval
+            glyph = .error
+        case .failed(let problem):
+            subtitle = problem.summary
+            glyph = .error
+        case .ready(let status):
+            subtitle = branchName(status.head)
+            spoken.append(subtitle)
+            changeCount = status.changes.count
+            if changeCount > 0 { spoken.append(Strings.Sidebar.changes(changeCount)) }
+            // A branch with no commit yet has nothing to push.
+            if case .branch = status.head, status.upstream == nil || status.upstream?.gone == true {
+                notPushed = true
+                subtitle += Strings.Sidebar.notPushedSuffix
+                spoken.append(Strings.Sidebar.notPushed)
+            }
+            if let upstream = status.upstream {
+                aheadBehind = aheadBehindText(ahead: upstream.ahead, behind: upstream.behind)
+                if upstream.ahead > 0 { spoken.append(Strings.Sidebar.toPush(upstream.ahead)) }
+                if upstream.behind > 0 { spoken.append(Strings.Sidebar.toPull(upstream.behind)) }
+                if upstream.ahead > 0 && upstream.behind > 0 { glyph = .warning }
+            }
+            if status.operation != nil || status.changes.contains(where: { $0.kind == .conflicted }) {
+                glyph = .warning
+            }
+        }
+        // A failed fetch is the one action problem the sidebar shows, unless the state already
+        // says what is wrong.
+        if problem?.action == .fetch && glyph != .error {
+            subtitle = Strings.Sidebar.fetchFailed
+            spoken.append(subtitle)
+            glyph = .error
+        }
+        let showsAttention = changeCount > 0 || aheadBehind != nil || notPushed || glyph != nil
+        if activity != nil { glyph = .busy }
+        if !subtitle.isEmpty && spoken.count == 1 { spoken.append(subtitle) }
+        return Row(
+            subtitle: subtitle, changeCount: changeCount, aheadBehind: aheadBehind, glyph: glyph,
+            accessibilityLabel: spoken.joined(separator: ", "), showsAttention: showsAttention)
+    }
+
+    /// The branch as the header and the sidebar show it; "No branch (a1b2c3d)" on a detached HEAD.
+    public static func branchName(_ head: Head) -> String {
+        switch head {
+        case .branch(let name), .unborn(let name): Visible.text(name)
+        case .detached(let oid): Strings.RepoView.detached(String(oid.prefix(7)))
+        }
+    }
+
+    /// "↑2", "↓3", "↑1 ↓2", or nil when both are 0.
+    public static func aheadBehindText(ahead: Int, behind: Int) -> String? {
+        let parts = [ahead > 0 ? "↑\(ahead)" : nil, behind > 0 ? "↓\(behind)" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// The line in place of the file list when there is nothing to commit.
+    public static func noChangesLine(_ status: RepoStatus) -> String {
+        guard case .branch = status.head else {
+            if case .unborn = status.head { return Strings.RepoView.noCommitsYet }
+            return Strings.RepoView.noChanges
+        }
+        guard let upstream = status.upstream, !upstream.gone else { return Strings.RepoView.notOnOrigin }
+        if upstream.behind > 0 { return Strings.RepoView.noLocalChanges }
+        if upstream.ahead > 0 { return Strings.RepoView.notPushedYet(upstream.ahead) }
+        return Strings.RepoView.allPushed
+    }
+
+    /// The notice above the content while the branch is behind or has diverged; nil otherwise.
+    public static func syncNotice(_ status: RepoStatus) -> SyncNotice? {
+        guard case .branch = status.head, let upstream = status.upstream, upstream.behind > 0 else {
+            return nil
+        }
+        let branch = branchName(status.head)
+        let upstreamName = Visible.text(upstream.name)
+        if upstream.ahead > 0 {
+            return SyncNotice(
+                isDiverged: true,
+                text: Strings.RepoView.diverged(
+                    branch: branch, upstream: upstreamName, ahead: upstream.ahead, behind: upstream.behind),
+                detail: nil)
+        }
+        return SyncNotice(
+            isDiverged: false, text: Strings.RepoView.behind(upstream.behind, upstream: upstreamName),
+            detail: status.changes.isEmpty ? nil : Strings.RepoView.pullBeforeCommit)
+    }
+
+    /// See `syncNotice(_:)`.
+    public struct SyncNotice: Equatable, Sendable {
+        /// Diverged (warn colour, Merge and Open in Terminal), or only behind (Pull).
+        public let isDiverged: Bool
+        public let text: String
+        public let detail: String?
+    }
+
+    /// A changed file's path as the file list shows it: its folder (with the trailing slash, or
+    /// empty) and its file name, made `Visible`. The path itself stays as git gave it.
+    public static func pathParts(_ path: String) -> (folder: String, file: String) {
+        guard let slash = path.lastIndex(of: "/") else { return ("", Visible.text(path)) }
+        return (Visible.text(String(path[...slash])), Visible.text(String(path[path.index(after: slash)...])))
+    }
+
+    /// A repo's folder as the header shows it, with `~` for the home folder, made `Visible`.
+    public static func folderPath(_ path: String, home: String) -> String {
+        let shown = path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : Substring(path)
+        return Visible.text(String(shown))
+    }
+
+    /// The status letter in a changed file's chip.
+    public static func letter(_ kind: ChangeKind) -> String {
+        switch kind {
+        case .added: "A"
+        case .modified: "M"
+        case .deleted: "D"
+        case .renamed: "R"
+        case .typeChanged: "T"
+        case .untracked: "?"
+        case .conflicted: "U"
+        case .submodule: "S"
+        }
+    }
+
+    /// The notice's first line for a failed action: "Couldn't fetch: <git's line>".
+    public static func problemLine(_ problem: Problem) -> String {
+        guard let action = problem.action else { return problem.summary }
+        return Strings.Problems.failed(action) + problem.summary
+    }
+}
+
+/// One keyboard hint in the footer: its keycaps and what they do, e.g. ["⌘", "T"] "terminal".
+public struct Hint: Equatable, Sendable {
+    /// One string per keycap.
+    public let keys: [String]
+    public let label: String
+
+    public init(keys: [String], label: String) {
+        self.keys = keys
+        self.label = label
+    }
+}
+
+extension Availability {
+    /// Why the action is greyed out; nil when it is enabled or hidden.
+    public var reason: String? {
+        if case .disabled(let reason) = self { return reason }
+        return nil
+    }
+}

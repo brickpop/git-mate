@@ -1,11 +1,14 @@
 import AppKit
 import GitMateCore
 
-/// The app's main menu: the standard App, File, Edit and Window menus. Text fields find ⌘C, ⌘V,
-/// ⌘Z and the other editing keys through the Edit menu's key equivalents.
+/// The app's main menu: the App, File, Edit, View, Repository and Window menus. Text fields find
+/// ⌘C, ⌘V, ⌘Z and the other editing keys through the Edit menu's key equivalents. GitMate's own
+/// items go to the first responder, which passes them on to the `AppDelegate`.
 @MainActor
 enum MainMenu {
-    static func make() -> NSMenu {
+    /// `view` fills in the View menu's Go to repo items (⌘1–⌘9) each time it is opened or searched
+    /// for a key.
+    static func make(view viewDelegate: NSMenuDelegate) -> NSMenu {
         let app = NSMenu(title: Strings.appName)
         app.addItem(item(Strings.Menu.about, #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""))
         app.addItem(.separator())
@@ -18,6 +21,10 @@ enum MainMenu {
         app.addItem(item(Strings.Menu.quit, #selector(NSApplication.terminate(_:)), "q"))
 
         let file = NSMenu(title: Strings.Menu.file)
+        file.addItem(item(Strings.Menu.addRepo, #selector(AppDelegate.addRepo(_:)), "o"))
+        // ⌘⌫, the Mac's key for removing the selected item from a list.
+        file.addItem(item(Strings.Menu.removeRepo, #selector(AppDelegate.removeRepo(_:)), "\u{8}"))
+        file.addItem(.separator())
         file.addItem(item(Strings.Menu.close, #selector(NSWindow.performClose(_:)), "w"))
 
         // undo: and redo: are the responder actions text views answer; there is no type to
@@ -31,6 +38,17 @@ enum MainMenu {
         edit.addItem(item(Strings.Menu.paste, #selector(NSText.paste(_:)), "v"))
         edit.addItem(item(Strings.Menu.selectAll, #selector(NSText.selectAll(_:)), "a"))
 
+        // The split view names this item Show Sidebar or Hide Sidebar itself.
+        let view = NSMenu(title: Strings.Menu.view)
+        let sidebar = item(Strings.Menu.showSidebar, #selector(NSSplitViewController.toggleSidebar(_:)), "s")
+        sidebar.keyEquivalentModifierMask = [.control, .command]
+        view.addItem(sidebar)
+        view.delegate = viewDelegate
+
+        let repository = NSMenu(title: Strings.Menu.repository)
+        repository.addItem(item(Strings.Menu.openInTerminal, #selector(AppDelegate.openInTerminal(_:)), "t"))
+        repository.addItem(item(Strings.Menu.showInFinder, #selector(AppDelegate.showInFinder(_:)), "R"))
+
         let window = NSMenu(title: Strings.Menu.window)
         window.addItem(item(Strings.Menu.minimize, #selector(NSWindow.performMiniaturize(_:)), "m"))
         window.addItem(item(Strings.Menu.zoom, #selector(NSWindow.performZoom(_:)), ""))
@@ -40,13 +58,32 @@ enum MainMenu {
         NSApp.windowsMenu = window
 
         let menu = NSMenu()
-        for submenu in [app, file, edit, window] {
+        for submenu in [app, file, edit, view, repository, window] {
             let holder = NSMenuItem()
             holder.submenu = submenu
             menu.addItem(holder)
         }
         return menu
     }
+
+    /// Replaces the View menu's Go to repo items with one per repo, the first nine, ⌘1 to ⌘9.
+    static func updateGoToItems(in view: NSMenu, names: [String]) {
+        for old in view.items where old.action == #selector(AppDelegate.goToRepo(_:)) || old.tag == goToSeparatorTag {
+            view.removeItem(old)
+        }
+        guard !names.isEmpty else { return }
+        let separator = NSMenuItem.separator()
+        separator.tag = goToSeparatorTag
+        view.addItem(separator)
+        for (index, name) in names.prefix(9).enumerated() {
+            let goTo = item(name, #selector(AppDelegate.goToRepo(_:)), String(index + 1))
+            goTo.tag = index
+            view.addItem(goTo)
+        }
+    }
+
+    /// Marks the separator before the Go to repo items, so an update can find it.
+    private static let goToSeparatorTag = -1
 
     /// An item sent to the first responder, with ⌘ and `key` (an uppercase key adds ⇧).
     private static func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {

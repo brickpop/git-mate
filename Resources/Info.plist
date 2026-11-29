@@ -3,6 +3,7 @@
 <!--
   GitMate.app's Info.plist. tools/make-app.sh replaces the @NAME@ values from the justfile.
   A normal app, with a Dock icon. `just lint` fails on any key that isn't on its list.
+  The folder document type lets folders be dropped on the Dock icon, to add them as repos.
   The purpose strings are shown when GitMate first reads a repo in one of those places.
 -->
 <plist version="1.0">
@@ -29,6 +30,21 @@
     <string>14.0</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Folder</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>None</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+            </array>
+        </dict>
+    </array>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>GitMate shows the Git repos you added from your Documents folder. It changes them only when you ask, for example to commit or pull.</string>
     <key>NSDesktopFolderUsageDescription</key>

@@ -1,15 +1,31 @@
 import AppKit
 import GitMateCore
+import SwiftUI
 
-/// Builds the app at launch: the main menu and the main window.
+/// Builds the app at launch (the model, the main menu, the window, the Dock badge) and answers
+/// the menu items, the Dock icon and folders dropped on it.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
+    private var commands: Commands?
     private var window: NSWindow?
+    /// Folders dropped on the Dock icon to launch GitMate, which arrive before the model exists.
+    private var pendingFolders: [URL] = []
+    private var keyObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make()
+        NSApp.mainMenu = MainMenu.make(view: self)
+        let model = AppModel(ports: Self.ports())
+        let commands = Commands(model: model, selection: Selection())
+        self.commands = commands
+        // The Dock badge counts the repos that need attention; it is hidden at 0.
+        track(
+            { model.attentionCount },
+            apply: { count in NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil })
+        model.start()
         showWindow()
         NSApp.activate()
+        commands.add(pendingFolders)
+        pendingFolders = []
     }
 
     /// Clicking the Dock icon with the window closed opens it again.
@@ -18,25 +34,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Shows the main window, made on first use. Closing it only hides it, as in most Mac apps.
+    /// Folders dropped on the Dock icon (Info.plist's folder document type): the app comes
+    /// forward, adds them and selects the first.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let commands else {
+            pendingFolders += urls
+            return
+        }
+        showWindow()
+        NSApp.activate()
+        commands.add(urls)
+    }
+
+    // MARK: Menu items
+
+    @objc func addRepo(_ sender: Any?) {
+        commands?.addWithPicker()
+    }
+
+    @objc func removeRepo(_ sender: Any?) {
+        if let commands, let item = commands.selected { commands.remove(item) }
+    }
+
+    @objc func openInTerminal(_ sender: Any?) {
+        if let commands, let item = commands.selected { commands.openInTerminal(item) }
+    }
+
+    @objc func showInFinder(_ sender: Any?) {
+        if let commands, let item = commands.selected { commands.showInFinder(item) }
+    }
+
+    /// ⌘1–⌘9: the item's tag is the repo's place in the list.
+    @objc func goToRepo(_ sender: NSMenuItem) {
+        guard let commands, commands.model.repos.indices.contains(sender.tag) else { return }
+        commands.select(commands.model.repos[sender.tag].id)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let commands else { return false }
+        let model = commands.model
+        switch menuItem.action {
+        case #selector(addRepo(_:)):
+            return model.gitProblem == nil && model.loadError == nil
+        case #selector(removeRepo(_:)):
+            // In a text field, ⌘⌫ deletes to the start of the line instead.
+            return commands.selected != nil && !(window?.firstResponder is NSText)
+        case #selector(openInTerminal(_:)), #selector(showInFinder(_:)):
+            return commands.selected.map(commands.hasFolder) ?? false
+        default:
+            return true
+        }
+    }
+
+    /// The View menu is about to open, or AppKit looks in it for a key: brings its Go to repo
+    /// items up to date.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        MainMenu.updateGoToItems(in: menu, names: commands?.model.repos.map(\.name) ?? [])
+    }
+
+    /// The real git and `~/Library/Application Support/GitMate`. A debug build started with
+    /// GITMATE_FIXTURES=1 shows the core's fixtures instead: one repo in each state, on a fake git.
+    private static func ports() -> AppModel.Ports {
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["GITMATE_FIXTURES"] == "1" { return Fixture.ports() }
+        #endif
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return AppModel.Ports(
+            runner: POSIXProcessRunner(), dataFolder: support.appendingPathComponent(Strings.appName))
+    }
+
+    // MARK: Window
+
+    /// Shows the main window, made on first use. Closing it only hides it, so drops on the Dock
+    /// icon and background checks keep working.
     private func showWindow() {
-        let window = self.window ?? makeWindow()
+        guard let commands else { return }
+        let window = self.window ?? makeWindow(commands: commands)
         self.window = window
+        commands.window = window
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(commands: Commands) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: HUDStyle.Window.width, height: HUDStyle.Window.height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
-        window.title = Strings.appName
-        window.minSize = NSSize(width: 720, height: 460)
+        let host = NSHostingController(rootView: MainView(commands: commands))
+        // The SwiftUI toolbar and title go to the window's unified toolbar.
+        host.sceneBridgingOptions = [.toolbars, .title]
+        window.contentViewController = host
+        window.toolbarStyle = .unified
+        window.tabbingMode = .disallowed
+        window.setContentSize(NSSize(width: HUDStyle.Window.width, height: HUDStyle.Window.height))
+        window.minSize = NSSize(width: HUDStyle.Window.minWidth, height: HUDStyle.Window.minHeight)
         window.isReleasedWhenClosed = false
         window.center()
         // macOS keeps the window's size and place between launches under this name.
         _ = window.setFrameAutosaveName("Main")
+        let model = commands.model
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { model.windowBecameKey() }
+        }
         return window
     }
 }

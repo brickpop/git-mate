@@ -652,21 +652,32 @@ folder_type() { # content type, role, rank
         </dict>
     </array>' "$2" "$3" "$1"
 }
+# Takes Info.plist's own document type out of the lint root, so a test can put another in.
+remove_document_type() {
+    local file=$work/lint-root/Resources/Info.plist
+    awk '/<key>CFBundleDocumentTypes<\/key>/ { skip = 1; next } skip && /^    <\/array>/ { skip = 0; next } !skip' \
+        "$file" >"$file.new"
+    mv "$file.new" "$file"
+}
 lint_root
-add_to_plist Info.plist "$(folder_type public.folder Viewer None)"
-expect_lint_passes "the lint allows the folder document type, for drops on the Dock icon"
+expect_lint_passes "the lint allows Info.plist's folder document type, for drops on the Dock icon"
 lint_root
+remove_document_type
+expect_lint_passes "the lint passes without the document type"
+lint_root
+remove_document_type
 add_to_plist Info.plist "$(folder_type public.data Viewer None)"
 expect_lint_fails "the lint fails on a document type for files" 'CFBundleDocumentTypes may only be'
 lint_root
+remove_document_type
 add_to_plist Info.plist "$(folder_type public.folder Editor None)"
 expect_lint_fails "the lint fails on the Editor role" 'CFBundleDocumentTypes may only be'
 lint_root
+remove_document_type
 add_to_plist Info.plist "$(folder_type public.folder Viewer Owner)"
 expect_lint_fails "the lint fails on a rank that makes GitMate the default app for folders" 'CFBundleDocumentTypes may only be'
 lint_root
-add_to_plist Info.plist "$(folder_type public.folder Viewer None)
-$(folder_type public.folder Viewer None)"
+add_to_plist Info.plist "$(folder_type public.folder Viewer None)"
 expect_lint_fails "the lint fails on the document type written twice" 'CFBundleDocumentTypes may only be'
 
 lint_root

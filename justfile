@@ -49,6 +49,18 @@ app:
 app:
     @echo "just app needs macOS. On Linux, use just test and just lint." >&2; exit 1
 
+# Runs a debug build on the core's fixtures: one repo in each state, answered by a fake git.
+[group('build')]
+[macos]
+fixtures:
+    GITMATE_FIXTURES=1 tools/swift.sh run GitMate
+
+# Runs a debug build on the core's fixtures (macOS only).
+[group('build')]
+[linux]
+fixtures:
+    @echo "just fixtures needs macOS. On Linux, use just test and just lint." >&2; exit 1
+
 # Builds the signed release: build/GitMate.app signed with $GITMATE_SIGN_ID, and build/GitMate.zip.
 # The core tests run on this Mac's Swift at the same time. See docs/RELEASE.md.
 [group('build')]

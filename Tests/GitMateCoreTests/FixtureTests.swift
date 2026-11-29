@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+
+@testable import GitMateCore
+
+/// The fixtures Fronty's previews use reach every state of §3 through the real model.
+@MainActor
+@Suite struct FixtureTests {
+    /// The model started on every fixture except `.loading`, which never settles.
+    private func startedModel() async -> AppModel {
+        let model = AppModel(ports: Fixture.ports(Fixture.allCases.filter { $0 != .loading }))
+        model.start()
+        await model.idle()
+        return model
+    }
+
+    private func state(_ model: AppModel, _ fixture: Fixture) -> RepoState? {
+        model.repos.first { $0.name == fixture.rawValue }?.state
+    }
+
+    @Test func everyFixtureReachesItsState() async throws {
+        let model = await startedModel()
+        #expect(model.gitProblem == nil)
+        #expect(model.repos.map(\.name) == Fixture.allCases.filter { $0 != .loading }.map(\.rawValue))
+
+        #expect(state(model, .missing) == .missing)
+        #expect(state(model, .needsApproval) == .needsApproval(["core.sshcommand=ssh -i ~/.ssh/work"]))
+        guard case .failed(let problem) = state(model, .failed) else {
+            Issue.record("failed fixture: \(String(describing: state(model, .failed)))")
+            return
+        }
+        #expect(problem.summary == "fatal: index file corrupt")
+
+        func status(_ fixture: Fixture) -> RepoStatus? {
+            if case .ready(let status) = state(model, fixture) { status } else { nil }
+        }
+        #expect(status(.clean)?.changes == [])
+        #expect(status(.changes)?.changes.map(\.kind) == [.renamed, .modified, .added, .deleted, .untracked])
+        #expect(status(.ahead)?.upstream == Upstream(name: "origin/main", ahead: 2, behind: 0, gone: false))
+        #expect(status(.behind)?.upstream?.behind == 3)
+        #expect(status(.noUpstream)?.upstream == nil)
+        #expect(status(.upstreamGone)?.upstream?.gone == true)
+        #expect(status(.detached)?.head == .detached(oid: "6b4ee9750d2f0d1a3e8c9b7a5f4e3d2c1b0a9f8e"))
+        #expect(status(.unborn)?.head == .unborn("main"))
+        #expect(status(.merging)?.operation == .merging)
+        #expect(status(.conflicted)?.changes.first?.kind == .conflicted)
+        #expect(status(.stashed)?.stashCount == 2)
+        #expect(status(.secrets)?.changes.filter(\.looksSecret).map(\.path) == [".env.local", "certs/server.pem"])
+    }
+
+    @Test func loadingStaysLoading() async throws {
+        let model = AppModel(ports: Fixture.ports([.loading]))
+        model.start()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.repos.first?.state == .loading)
+    }
+}

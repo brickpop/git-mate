@@ -29,6 +29,7 @@ Run `just` with no arguments to list the recipes. The ones you want on a Mac:
 | Recipe | What it does |
 |---|---|
 | `just app` | Builds `build/GitMate.app`, signed ad-hoc with the hardened runtime. This is the one to use day to day. |
+| `just fixtures` | Runs a debug build on the core's fixtures: one repo in each state, answered by a fake git. |
 | `just build` | The release: `build/GitMate.app` signed with `$GITMATE_SIGN_ID`, and `build/GitMate.zip` holding it, both verified. See [RELEASE.md](RELEASE.md). |
 | `just release-adhoc` | What CI publishes while there is no signing identity: every check of `just build` except the signer, then `build/GitMate.zip` holding the ad-hoc app. |
 | `just test` | Runs the core tests and the tests of `tools/`. |
@@ -52,11 +53,14 @@ The app icon is rendered from an SVG with `tools/make-icons.sh`: see
 
 ## Development
 
-The core can be built and tested on Linux, though GitMate ships for macOS only. On Linux there is no app: `just app`, `just build` and `just release-adhoc` stop with a message.
+The core can be built and tested on Linux, though GitMate ships for macOS only. On Linux there is no app: `just app`, `just fixtures`, `just build` and `just release-adhoc` stop with a message.
 
 To work that way, run `just setup-swift` once. It installs the pinned Swift toolchain into
 `~/.cache/gitmate` without root, and every download is checked against `tools/swift-linux.lock`;
 `just test` and `just lint` then use that toolchain. The lock pins Linux aarch64 builds.
+
+To see the window in every state without real repos, `just fixtures` runs a debug build on the
+core's fixtures (one repo per state, answered by a fake git).
 
 ## Continuous integration
 

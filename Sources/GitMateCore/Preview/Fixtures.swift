@@ -1,0 +1,134 @@
+import Foundation
+
+/// Repos in every state of §3, answered by a `FakeRunner`, for previews and tests.
+///
+/// `Fixture.ports(_:)` makes a folder for each fixture (a work tree with a `.git` folder, and the
+/// file git leaves for an operation in progress) under a new temporary folder, lists them in a
+/// `repos.json` there, and answers git from canned output. `.missing` gets no folder, and
+/// `.loading` never answers its status.
+///
+///     let model = AppModel(ports: Fixture.ports())
+///     model.start()
+public enum Fixture: String, CaseIterable, Sendable {
+    case clean, changes, ahead, behind, diverged, divergedWithChanges, noUpstream, upstreamGone, detached, unborn
+    case merging, conflicted, stashed, secrets, needsApproval, failed, missing, loading
+
+    /// Ports with a fake git that answers for `fixtures`, which are listed in this order.
+    public static func ports(_ fixtures: [Fixture] = allCases) -> AppModel.Ports {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+            "GitMate Fixtures \(UUID().uuidString)")
+        let data = root.appendingPathComponent("data")
+        try? FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let realRoot = SecureFile.realPath(root.path) ?? root.path
+        for fixture in fixtures where fixture != .missing {
+            let gitDir = realRoot + "/" + fixture.rawValue + "/.git"
+            try? FileManager.default.createDirectory(atPath: gitDir, withIntermediateDirectories: true)
+            if let marker = fixture.operationMarker {
+                _ = FileManager.default.createFile(atPath: gitDir + "/" + marker, contents: Data())
+            }
+        }
+        let entries = fixtures.map { RepoEntry(path: realRoot + "/" + $0.rawValue) }
+        _ = ReposFile(folder: data).write(entries)
+        return AppModel.Ports(
+            runner: runner(), dataFolder: data, environment: ["PATH": "/usr/bin:/bin", "HOME": realRoot],
+            home: realRoot, loginShell: "/bin/sh")
+    }
+
+    /// A fake git that answers for any fixture folder, by the folder's name.
+    public static func runner() -> FakeRunner {
+        FakeRunner { request in
+            // The Command Line Tools are installed.
+            if request.executable == GitSetup.xcodeSelect { return GitResult(exit: .code(0)) }
+            // The login shell isn't read: the app's own environment is used.
+            guard request.executable.hasSuffix("/git") else { return GitResult(exit: .code(1)) }
+            if request.arguments == ["--version"] {
+                return GitResult(exit: .code(0), stdout: Data("git version 2.47.0\n".utf8))
+            }
+            guard let fixture = Fixture(rawValue: (request.directory as NSString).lastPathComponent) else {
+                return notARepo
+            }
+            return await fixture.answer(request)
+        }
+    }
+
+    private static let notARepo = GitResult(
+        exit: .code(128), stderr: Data("fatal: not a git repository (or any of the parent directories): .git\n".utf8))
+
+    private func answer(_ request: GitRequest) async -> GitResult {
+        switch request.subcommand {
+        case "rev-parse":
+            if request.arguments.contains("--is-bare-repository") {
+                return GitResult(exit: .code(0), stdout: Data("false\n".utf8))
+            }
+            return ok("\(request.directory)\n\(request.directory)/.git\n")
+        case "config":
+            var config = Fixture.standardConfig
+            if self == .needsApproval { config += ["local", "core.sshcommand\nssh -i ~/.ssh/work"] }
+            return ok(config.joined(separator: "\0") + "\0")
+        case "status":
+            switch self {
+            case .loading:
+                try? await Task.sleep(for: .seconds(3600))
+                return GitResult(exit: .signal(15), ending: .cancelled)
+            case .failed:
+                return GitResult(exit: .code(128), stderr: Data("fatal: index file corrupt\n".utf8))
+            default:
+                return ok(statusRecords.joined(separator: "\0") + "\0")
+            }
+        default:
+            return GitResult(exit: .code(1), stderr: Data("error: the fixtures don't answer this\n".utf8))
+        }
+    }
+
+    private func ok(_ stdout: String) -> GitResult {
+        GitResult(exit: .code(0), stdout: Data(stdout.utf8))
+    }
+
+    /// What `git init` writes, plus a remote: allowed config only (§4.4).
+    private static let standardConfig = [
+        "local", "core.repositoryformatversion\n0", "local", "core.filemode\ntrue", "local", "core.bare\nfalse",
+        "local", "remote.origin.url\nhttps://github.com/brickpop/git-mate.git",
+        "local", "remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*",
+    ]
+
+    /// The file git leaves in the git dir while the operation runs.
+    private var operationMarker: String? {
+        self == .merging ? "MERGE_HEAD" : nil
+    }
+
+    private static let oid = "6b4ee9750d2f0d1a3e8c9b7a5f4e3d2c1b0a9f8e"
+
+    /// The porcelain v2 records `git status` prints for the fixture, without their NULs.
+    private var statusRecords: [String] {
+        let branch = ["# branch.oid \(Fixture.oid)", "# branch.head main"]
+        func tracking(ahead: Int, behind: Int) -> [String] {
+            branch + ["# branch.upstream origin/main", "# branch.ab +\(ahead) -\(behind)"]
+        }
+        let modified = "1 .M N... 100644 100644 100644 \(Fixture.oid) \(Fixture.oid) Sources/App.swift"
+        let added =
+            "1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 \(Fixture.oid) Sources/New.swift"
+        let deleted =
+            "1 D. N... 100644 000000 000000 \(Fixture.oid) 0000000000000000000000000000000000000000 docs/Old.md"
+        let renamed = ["2 R. N... 100644 100644 100644 \(Fixture.oid) \(Fixture.oid) R100 README.md", "readme.txt"]
+        let untracked = "? notes/todo with spaces.txt"
+        switch self {
+        case .clean, .loading, .failed, .missing, .needsApproval: return tracking(ahead: 0, behind: 0)
+        case .changes: return tracking(ahead: 0, behind: 0) + [modified, added, deleted] + renamed + [untracked]
+        case .ahead: return tracking(ahead: 2, behind: 0)
+        case .behind: return tracking(ahead: 0, behind: 3)
+        case .diverged: return tracking(ahead: 1, behind: 2) + [untracked]
+        case .divergedWithChanges: return tracking(ahead: 1, behind: 2) + [modified]
+        case .noUpstream: return branch + [modified]
+        case .upstreamGone: return branch + ["# branch.upstream origin/feature"]
+        case .detached: return ["# branch.oid \(Fixture.oid)", "# branch.head (detached)", modified]
+        case .unborn: return ["# branch.oid (initial)", "# branch.head main", "? README.md"]
+        case .merging: return tracking(ahead: 1, behind: 1) + [modified]
+        case .conflicted:
+            return tracking(ahead: 0, behind: 0) + [
+                "u UU N... 100644 100644 100644 100644 \(Fixture.oid) \(Fixture.oid) \(Fixture.oid) Sources/App.swift"
+            ]
+        case .stashed: return tracking(ahead: 0, behind: 0) + ["# stash 2"]
+        case .secrets: return tracking(ahead: 0, behind: 0) + [modified, "? .env.local", "? certs/server.pem"]
+        }
+    }
+}
