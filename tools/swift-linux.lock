@@ -1,0 +1,29 @@
+# What `just setup-swift` installs on Linux (Debian 13, aarch64), pinned: the Swift the release
+# is built with on the Mac (6.4), so the tests run on the same series.
+# tools/setup-swift.sh reads this file. Each line is:
+#   <kind> <name> <sha256> <url>
+# kind is one of:
+#   toolchain  the Swift toolchain tarball
+#   signature  the toolchain's detached signature (checked with gpgv when gpgv exists)
+#   deb        a Debian package unpacked into the user-space sysroot
+# signature has no pinned hash ("-"): gpgv checks it against tools/swift-keys.gpg, the
+# "Swift 6.x Release Signing Key" (fingerprint 52BB 7E3D E28A 71BE 22EC 05FF EF80 A866 B47A 981F),
+# dearmored from https://www.swift.org/keys/release-key-swift-6.x.asc and committed in the repo.
+# The .debs come from snapshot.debian.org at a fixed date, so these URLs never vanish.
+# To change a pin, edit this file: the next `just setup-swift` sees the new hash and rebuilds.
+
+swift-version 6.4.1
+
+toolchain swift-6.4.1-RELEASE-debian13-aarch64.tar.gz bdddd98544ab2b3c569a405d6b377e50945d5b4621f5fa503114af342f55a5cd https://download.swift.org/swift-6.4.1-release/debian13-aarch64/swift-6.4.1-RELEASE/swift-6.4.1-RELEASE-debian13-aarch64.tar.gz
+signature swift-6.4.1-RELEASE-debian13-aarch64.tar.gz.sig - https://download.swift.org/swift-6.4.1-release/debian13-aarch64/swift-6.4.1-RELEASE/swift-6.4.1-RELEASE-debian13-aarch64.tar.gz.sig
+
+deb libc6_2.41-12+deb13u4_arm64.deb 8784eda966b189c777a384dac5ce009e8fc9b52d006926c5a013e7fa8aa688cc https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/glibc/libc6_2.41-12%2Bdeb13u4_arm64.deb
+deb libc6-dev_2.41-12+deb13u4_arm64.deb 71e373cb5e9da975b02fb4af555929cb1977560e2dd8245de4eb8a7b03677a08 https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/glibc/libc6-dev_2.41-12%2Bdeb13u4_arm64.deb
+deb linux-libc-dev_6.12.107-1_all.deb dc68dd53c7356598d005866da0d19d7bd33af2a62971aced624cdf04492902b4 https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/l/linux/linux-libc-dev_6.12.107-1_all.deb
+deb libgcc-14-dev_14.2.0-19_arm64.deb 64b8ebc7182a69aa9525df6eab5e7eb849b947e350d821549f8a8a3e9b19e5ba https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_arm64.deb
+deb libgcc-s1_14.2.0-19_arm64.deb 1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851 https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb
+deb libstdc++-14-dev_14.2.0-19_arm64.deb 8760122d044cd8eb8c69426311d6b5ce7bb8f0f76e9cda1944d153ae878138f8 https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/gcc-14/libstdc%2B%2B-14-dev_14.2.0-19_arm64.deb
+deb libstdc++6_14.2.0-19_arm64.deb 6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/g/gcc-14/libstdc%2B%2B6_14.2.0-19_arm64.deb
+deb libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_arm64.deb a66b9c960acef8ed9653223cbd00b155a92ebb758ea13a788c41609246c23bc7 https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/libx/libxml2/libxml2_2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3_arm64.deb
+deb zlib1g_1.3.dfsg+really1.3.1-1+b1_arm64.deb 209aa5cf671e97b9eb0410844fa6df4cae2e75b0c72e7802ab6c8ece13e6ddef https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/z/zlib/zlib1g_1.3.dfsg%2Breally1.3.1-1%2Bb1_arm64.deb
+deb zlib1g-dev_1.3.dfsg+really1.3.1-1+b1_arm64.deb 745ebcf1fa115e230af76216355d7290a24f1790fe3780249b519c0e4d30534f https://snapshot.debian.org/archive/debian/20261024T000000Z/pool/main/z/zlib/zlib1g-dev_1.3.dfsg%2Breally1.3.1-1%2Bb1_arm64.deb

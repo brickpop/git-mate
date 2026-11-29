@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  GitMate.app's Info.plist. tools/make-app.sh replaces the @NAME@ values from the justfile.
+  A normal app, with a Dock icon. `just lint` fails on any key that isn't on its list.
+  The purpose strings are shown when GitMate first reads a repo in one of those places.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>@BUNDLE_ID@</string>
+    <key>CFBundleName</key>
+    <string>@NAME@</string>
+    <key>CFBundleDisplayName</key>
+    <string>@NAME@</string>
+    <key>CFBundleExecutable</key>
+    <string>GitMate</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUILD_NUMBER@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>GitMate shows the Git repos you added from your Documents folder. It changes them only when you ask, for example to commit or pull.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>GitMate shows the Git repos you added from your Desktop. It changes them only when you ask, for example to commit or pull.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>GitMate shows the Git repos you added from your Downloads folder. It changes them only when you ask, for example to commit or pull.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>GitMate shows the Git repos you added from external disks. It changes them only when you ask, for example to commit or pull.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>GitMate shows the Git repos you added from network drives. It changes them only when you ask, for example to commit or pull.</string>
+</dict>
+</plist>
