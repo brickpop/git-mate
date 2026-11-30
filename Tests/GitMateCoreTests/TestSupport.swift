@@ -101,7 +101,7 @@ final class GitSandbox {
     func ports(runner: ProcessRunner = POSIXProcessRunner()) -> AppModel.Ports {
         AppModel.Ports(
             runner: runner, dataFolder: URL(fileURLWithPath: temp.at("data")),
-            environment: TestGit.environment(home: home),
+            cacheFolder: URL(fileURLWithPath: temp.at("cache")), environment: TestGit.environment(home: home),
             home: home, loginShell: "/bin/false")
     }
 }

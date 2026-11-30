@@ -1,8 +1,10 @@
+import AppKit
 import GitMateCore
 import SwiftUI
 
 /// The repo list: a native source list in the user's order. Drag a row to reorder it; drop
 /// folders between rows to add them there, or anywhere else on the list to add them at the end.
+/// A click or ↩ puts focus in the message field; ↑↓ only change the selection.
 struct Sidebar: View {
     let commands: Commands
 
@@ -10,7 +12,7 @@ struct Sidebar: View {
 
     var body: some View {
         let model = commands.model
-        List(selection: Binding(get: { commands.selection.id }, set: { commands.select($0) })) {
+        List(selection: Binding(get: { commands.selection.id }, set: { select($0) })) {
             Section(Strings.Sidebar.title) {
                 ForEach(model.repos, id: \.id) { item in
                     SidebarRow(item: item)
@@ -23,6 +25,11 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .onKeyPress(.return) {
+            guard let id = commands.selection.id else { return .ignored }
+            commands.select(id, focus: true)
+            return .handled
+        }
         .onDrop(of: DroppedFolders.types, isTargeted: isTargeted.projectedValue) { providers in
             commands.add(providers)
             return true
@@ -35,6 +42,15 @@ struct Sidebar: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+}
+
+extension Sidebar {
+    /// The list's selection changed: by a click, which moves focus on to the message field, or
+    /// by the keyboard, which keeps it in the list.
+    private func select(_ id: RepoID?) {
+        let type = NSApp.currentEvent?.type
+        commands.select(id, focus: type == .leftMouseDown || type == .leftMouseUp)
     }
 }
 

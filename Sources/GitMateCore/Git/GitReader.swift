@@ -95,6 +95,21 @@ struct GitReader: Sendable {
         }
     }
 
+    /// The sizes of `status`'s changes (§5.10): one numstat read for the tracked files, and a
+    /// count of lines for the first `ChangeSizes.untrackedLimit` untracked ones by path. The others
+    /// have no size, which ranks them as 0 lines.
+    @concurrent
+    func sizes(_ repo: String, status: RepoStatus) async -> [String: ChangeSize] {
+        let unborn = if case .unborn = status.head { true } else { false }
+        let numstat = await git(RepoConfig.backgroundOverrides + ChangeSizes.numstatArguments(unborn: unborn), in: repo)
+        var sizes = numstat.succeeded ? ChangeSizes.parseNumstat(numstat.stdout) : [:]
+        // The changes are sorted by path.
+        for change in status.changes.filter({ $0.kind == .untracked }).prefix(ChangeSizes.untrackedLimit) {
+            sizes[change.path] = ChangeSizes.untracked(change.path, in: repo)
+        }
+        return sizes
+    }
+
     /// A background read in `directory`.
     private func git(_ arguments: [String], in directory: String) async -> GitResult {
         await runner.run(
@@ -139,14 +154,24 @@ struct GitReader: Sendable {
 extension Problem {
     /// git's output as a problem: its stderr (or stdout, when stderr is empty), with every URL's
     /// user info hidden and its control and bidi characters made visible (§9, S5). The summary is
-    /// the first line that isn't empty.
+    /// `summaryLine(of:)`; the details keep the whole output.
     init(action: RepoAction?, result: GitResult) {
         let output = result.stderr.isEmpty ? result.stdout : result.stderr
         let text = Self.redacted(String(decoding: output, as: UTF8.self)).trimmingCharacters(
             in: .whitespacesAndNewlines)
-        let firstLine = text.split(separator: "\n").first.map(String.init) ?? Strings.Status.noOutput
+        let firstLine = Self.summaryLine(of: text) ?? Strings.Status.noOutput
         self.init(
             action: action, summary: Visible.text(firstLine), details: Visible.text(text, keepingLineBreaks: true))
+    }
+
+    /// The line that says what went wrong: the first one that isn't empty, after any leading
+    /// `To <remote>` lines, which a failed push prints before its reason. Nil for no output.
+    /// This is the one place GitMate looks at git's words, and only to pick a line to show
+    /// (§4.2): every decision still comes from reading the repo again.
+    static func summaryLine(of text: String) -> String? {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let isRemote = { (line: String) in line.hasPrefix("To ") && !line.dropFirst(3).contains(" ") }
+        return lines.first { !isRemote($0) } ?? lines.first
     }
 
     /// `https://TOKEN@host` and `https://user:secret@host` become `https://***@host`.

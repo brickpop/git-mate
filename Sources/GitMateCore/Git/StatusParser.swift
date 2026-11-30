@@ -18,10 +18,11 @@ public enum StatusParser {
         var changes: [Change] = []
 
         var records = output.split(separator: 0, omittingEmptySubsequences: true)[...]
-        while let first = records.popFirst() {
-            let record = String(decoding: first, as: UTF8.self)
-            if record.hasPrefix("# ") {
-                let fields = record.dropFirst(2).split(separator: " ", maxSplits: 1).map(String.init)
+        while let record = records.popFirst() {
+            // Everything but a path is ASCII; paths are decoded by GitPath, keeping every byte.
+            let text = String(decoding: record, as: UTF8.self)
+            if text.hasPrefix("# ") {
+                let fields = text.dropFirst(2).split(separator: " ", maxSplits: 1).map(String.init)
                 let value = fields.count > 1 ? fields[1] : ""
                 switch fields.first {
                 case "branch.oid": oid = value
@@ -33,33 +34,39 @@ public enum StatusParser {
                 }
                 continue
             }
-            guard let type = record.first else { continue }
-            switch type {
-            case "1":
+            // The fields before the path, and the path's bytes.
+            func split(_ count: Int) throws(ParseError) -> (fields: [Substring], path: String) {
+                let parts = record.split(
+                    separator: UInt8(ascii: " "), maxSplits: count, omittingEmptySubsequences: false)
+                guard parts.count == count + 1 else { throw .unexpected(text) }
+                return (
+                    parts.dropLast().map { Substring(String(decoding: $0, as: UTF8.self)) },
+                    GitPath.string(parts[count])
+                )
+            }
+            switch record.first {
+            case UInt8(ascii: "1"):
                 // 1 XY sub mH mI mW hH hI path
-                let fields = record.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false)
-                guard fields.count == 9 else { throw .unexpected(record) }
+                let (fields, path) = try split(8)
                 let kind = fields[2].hasPrefix("S") ? .submodule : ordinaryKind(fields[1])
-                changes.append(Change(path: String(fields[8]), kind: kind))
-            case "2":
+                changes.append(Change(path: path, kind: kind))
+            case UInt8(ascii: "2"):
                 // 2 XY sub mH mI mW hH hI Xscore path, then the original path as the next record
-                let fields = record.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: false)
-                guard fields.count == 10, let original = records.popFirst() else { throw .unexpected(record) }
+                let (fields, path) = try split(9)
+                guard let original = records.popFirst() else { throw .unexpected(text) }
                 let kind: ChangeKind = fields[2].hasPrefix("S") ? .submodule : .renamed
-                changes.append(
-                    Change(path: String(fields[9]), origPath: String(decoding: original, as: UTF8.self), kind: kind))
-            case "u":
+                changes.append(Change(path: path, origPath: GitPath.string(original), kind: kind))
+            case UInt8(ascii: "u"):
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
-                let fields = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
-                guard fields.count == 11 else { throw .unexpected(record) }
-                changes.append(Change(path: String(fields[10]), kind: .conflicted))
-            case "?":
-                let path = String(record.dropFirst(2))
+                let (_, path) = try split(10)
+                changes.append(Change(path: path, kind: .conflicted))
+            case UInt8(ascii: "?"):
+                let (_, path) = try split(1)
                 changes.append(Change(path: path, kind: .untracked, looksSecret: SecretNames.matches(path)))
-            case "!":
+            case UInt8(ascii: "!"):
                 continue  // ignored files: only with --ignored, which GitMate never passes
             default:
-                throw .unexpected(record)
+                throw .unexpected(text)
             }
         }
 
@@ -101,13 +108,18 @@ public enum StatusParser {
     }
 }
 
-/// The file names that look like secrets (§3.3): `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`,
+/// The file names that look like secrets (§3.3): `.env*`, `*.pem`, `*.key`, `id_*` but not
+/// `*.pub` (an SSH public key), `*.p12`, `*.p8`, `*.pfx`, `*.kdbx` and `credentials*.json`,
 /// case-insensitive, on the file name only.
 public enum SecretNames {
+    static let suffixes = [".pem", ".key", ".p12", ".p8", ".pfx", ".kdbx"]
+
     public static func matches(_ path: String) -> Bool {
         let name = (path.split(separator: "/").last.map(String.init) ?? path).lowercased()
-        return name.hasPrefix(".env") || name.hasPrefix("id_rsa") || name.hasSuffix(".pem")
-            || name.hasSuffix(".key") || name.hasSuffix(".p12")
+        return name.hasPrefix(".env")
+            || (name.hasPrefix("id_") && !name.hasSuffix(".pub"))
+            || suffixes.contains { name.hasSuffix($0) }
+            || (name.hasPrefix("credentials") && name.hasSuffix(".json"))
     }
 }
 

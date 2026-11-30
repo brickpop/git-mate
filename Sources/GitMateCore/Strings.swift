@@ -33,6 +33,8 @@ public enum Strings {
         public static let showSidebar = "Show Sidebar"
 
         public static let repository = "Repository"
+        public static let commit = "Commit"
+        public static let push = "Push"
         public static let openInTerminal = "Open in Terminal"
         public static let showInFinder = "Show in Finder"
 
@@ -75,6 +77,10 @@ public enum Strings {
             "\(branch) and \(upstream) have diverged (\(ahead) ↑, \(behind) ↓)."
         }
         public static let pullBeforeCommit = "Pull before you commit to avoid diverging."
+        public static let selectAll = "Select all"
+        public static let looksSecret = "Looks like a secret: not ticked by default"
+        public static let messageLabel = "Commit message"
+        public static let messagePlaceholder = "Select files to commit"
         public static let missing = "Can't find this folder."
         public static let needsApproval =
             "This repo's settings can run commands: GitMate won't check it in the background until you allow them."
@@ -103,6 +109,11 @@ public enum Strings {
         public static let add = "Add"
         public static let remove = "Remove"
         public static let cancel = "Cancel"
+        public static let commit = "Commit"
+        public static func commit(_ files: Int) -> String { files == 1 ? "Commit 1 file" : "Commit \(files) files" }
+        public static func commit(_ selected: Int, of total: Int) -> String { "Commit \(selected) of \(total) files" }
+        public static func push(_ commits: Int) -> String { commits == 1 ? "Push 1 commit" : "Push \(commits) commits" }
+        public static let pushToOrigin = "Push to origin"
     }
 
     /// The first part of a failed action's notice, before git's own line.
@@ -153,11 +164,17 @@ public enum Strings {
 
     /// The hint bar. Each later step adds the keys of the actions it brings.
     public enum Hints {
-        public static let repo = [
+        /// ⌘↩'s keycap, in the hints and on the primary button.
+        public static let commandReturnKey = "⌘↩"
+        public static let commit = Hint(keys: [commandReturnKey], label: "commit")
+        public static let push = Hint(keys: [commandReturnKey], label: "push")
+        /// After ⌘↩, when it commits or pushes.
+        public static let repoActions = [
             Hint(keys: ["⌘T"], label: "terminal"),
             Hint(keys: ["⇧⌘R"], label: "Finder"),
-            Hint(keys: ["⌘O"], label: "add repo"),
         ]
+        /// With nothing to commit or push.
+        public static let repo = repoActions + [Hint(keys: ["⌘O"], label: "add repo")]
         public static let welcome = [Hint(keys: ["⌘O"], label: "add repo")]
     }
 
@@ -168,6 +185,40 @@ public enum Strings {
         public static let pullFirst = "Pull first"
         public static let mergeFirst = "Merge first"
         public static let commitOrStashToMerge = "Commit or stash your changes to merge"
+        public static let nothingToCommitOrPush = "Nothing to commit or push."
+        public static let nothingToCommitPullWith = "Nothing to commit or push. Pull with ⇧⌘P."
+    }
+
+    /// The default commit message (§5.10, CEO).
+    public enum Message {
+        public static func update(_ a: String) -> String { "Update \(a)" }
+        public static func update(_ a: String, _ b: String) -> String { "Update \(a) and \(b)" }
+        public static func update(_ a: String, _ b: String, more: Int) -> String {
+            "Update \(a), \(b) and \(more) more"
+        }
+    }
+
+    /// The footer's toast after an action worked (layout).
+    public enum Done {
+        public static func committed(_ files: Int) -> String {
+            files == 1 ? "✓ Committed 1 file" : "✓ Committed \(files) files"
+        }
+        public static func pushed(_ commits: Int, to upstream: String) -> String {
+            commits == 1 ? "✓ Pushed 1 commit to \(upstream)" : "✓ Pushed \(commits) commits to \(upstream)"
+        }
+        public static func published(_ branch: String) -> String { "✓ Published \(branch) to origin" }
+    }
+
+    /// Why a commit couldn't start.
+    public enum Commit {
+        public static func messageNotWritten(_ reason: String) -> String {
+            "Couldn't write the commit message: \(reason)"
+        }
+    }
+
+    /// Why Push did nothing (§5.6).
+    public enum Push {
+        public static let noOrigin = "This repo has no remote named origin."
     }
 
     /// The line under a repo's header (§3.1).

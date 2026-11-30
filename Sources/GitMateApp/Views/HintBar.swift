@@ -1,14 +1,16 @@
 import GitMateCore
 import SwiftUI
 
-/// The hint bar at the bottom (HeadsUp's footer): keyboard hints on the left, or the model's
-/// latest notice in their place for 2.6 s.
+/// The hint bar at the bottom (HeadsUp's footer): keyboard hints on the left, or, for 2.6 s, the
+/// model's latest notice or the window's reason why ⌘↩ did nothing in their place.
 struct HintBar: View {
     let hints: [Hint]
     /// `AppModel.notice`: shown as a toast each time a new one comes.
     let notice: Notice?
+    /// `Selection.reason`: shown the same way.
+    var reason: Notice?
 
-    /// The notice on screen now, until its time is up.
+    /// The text on screen now in place of the hints, until its time is up.
     private let toast = State<String?>(initialValue: nil)
 
     var body: some View {
@@ -30,14 +32,19 @@ struct HintBar: View {
         .padding(.horizontal, HUDStyle.Footer.padding)
         .frame(height: HUDStyle.Footer.height)
         .overlay(alignment: .top) { Hairline() }
-        .task(id: notice) {
-            toast.wrappedValue = notice?.text
-            guard let notice else { return }
-            AccessibilityNotification.Announcement(notice.text).post()
-            try? await Task.sleep(for: .seconds(HUDStyle.Footer.toastSeconds))
-            // A newer notice cancels this task and shows itself.
-            if !Task.isCancelled { toast.wrappedValue = nil }
-        }
+        .task(id: notice) { await show(notice) }
+        .task(id: reason) { await show(reason) }
+    }
+
+    /// Shows a new notice, announces it to VoiceOver, and brings the hints back after 2.6 s.
+    /// A newer one cancels this and shows itself.
+    private func show(_ notice: Notice?) async {
+        guard let notice else { return }
+        toast.wrappedValue = notice.text
+        AccessibilityNotification.Announcement(notice.text).post()
+        try? await Task.sleep(for: .seconds(HUDStyle.Footer.toastSeconds))
+        // The other source may have shown its own since.
+        if !Task.isCancelled && toast.wrappedValue == notice.text { toast.wrappedValue = nil }
     }
 }
 

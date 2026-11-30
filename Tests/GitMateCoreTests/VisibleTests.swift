@@ -45,6 +45,18 @@ import Testing
         // A git that says nothing at all still gets a line.
         let silent = Problem(action: .fetch, result: GitResult(exit: .signal(9)))
         #expect(silent.summary == "Git stopped without saying why." && silent.details == "")
+        // A failed push: the remote's line is skipped in the summary, kept in the details.
+        let push = Problem(
+            action: .push,
+            result: GitResult(
+                exit: .code(1),
+                stderr: Data(
+                    "To https://t0ken@host/x.git\n ! [rejected] main -> main (fetch first)\nerror: failed\n".utf8)))
+        #expect(push.summary == "! [rejected] main -> main (fetch first)")
+        #expect(push.details.hasPrefix("To https://***@host/x.git\n"))
+        #expect(Problem.summaryLine(of: "To https://host/x.git") == "To https://host/x.git")  // nothing else to show
+        #expect(Problem.summaryLine(of: "To be or not to be: a hook said so") == "To be or not to be: a hook said so")
+        #expect(Problem.summaryLine(of: "\n  \n") == nil)
         // stdout stands in when git wrote nothing to stderr.
         #expect(Problem(action: nil, result: GitResult(exit: .code(1), stdout: Data("why\n".utf8))).summary == "why")
     }

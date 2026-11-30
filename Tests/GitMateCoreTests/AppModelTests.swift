@@ -268,10 +268,16 @@ import Testing
         let old = Date(timeIntervalSince1970: 946_684_800)
         try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: repo + "/sub/README.md")
 
-        let model = await started()
+        // A change of the superproject's own, so the selected repo's sizes are read too (Scan A1).
+        box.temp.write("top/a.txt", "a\n")
+
+        let runner = RecordingRunner()
+        let model = await started(runner)
         _ = await model.add([url(repo)])
+        try #require(model.repos.first).select()
         await model.idle()
-        #expect(status(model.repos.first)?.changes == [])
+        #expect(status(model.repos.first)?.changes == [Change(path: "a.txt", kind: .untracked)])
+        #expect(runner.requests.contains { $0.subcommand == "diff" })
         #expect(!FileManager.default.fileExists(atPath: mark))
 
         // A submodule at another commit still shows as changed.
@@ -279,8 +285,21 @@ import Testing
         try? FileManager.default.removeItem(atPath: mark)  // that commit, run here, runs the filter
         model.windowBecameKey()
         await model.idle()
-        #expect(status(model.repos.first)?.changes == [Change(path: "sub", kind: .submodule)])
+        #expect(
+            status(model.repos.first)?.changes
+                == [Change(path: "a.txt", kind: .untracked), Change(path: "sub", kind: .submodule)])
         #expect(!FileManager.default.fileExists(atPath: mark))
+
+        // Every background git command that looks at the work tree keeps out of the submodules.
+        // Only `rev-parse` and `config`, which don't, may leave the flag out; a new command must
+        // be added to one list or the other.
+        let reads = runner.requests.filter {
+            $0.background && $0.subcommand != nil && !["rev-parse", "config"].contains($0.subcommand)
+        }
+        #expect(Set(reads.compactMap(\.subcommand)) == ["status", "diff"])
+        for read in reads {
+            #expect(read.arguments.contains("--ignore-submodules=dirty"), "\(read.arguments)")
+        }
     }
 
     // MARK: repos.json can't be used (§7)

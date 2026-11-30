@@ -167,10 +167,48 @@ public enum RepoPresentation {
         }
     }
 
-    /// The notice's first line for a failed action: "Couldn't fetch: <git's line>".
+    /// The notice's first line for a failed action: "Couldn't fetch: <git's line>". GitMate's own
+    /// sentence, for a problem that offers the terminal, is shown as it is.
     public static func problemLine(_ problem: Problem) -> String {
-        guard let action = problem.action else { return problem.summary }
+        guard let action = problem.action, !problem.offersTerminal else { return problem.summary }
         return Strings.Problems.failed(action) + problem.summary
+    }
+
+    /// How many of the files that can be ticked are ticked (a conflicted file can't be): for
+    /// Select all and the Commit button.
+    public static func ticks(selected: [Change], changes: [Change]) -> (ticked: Int, of: Int) {
+        (selected.count, SelectionRules.tickable(changes).count)
+    }
+
+    /// The Commit button: "Commit 5 files" with every file ticked, "Commit 3 of 5 files" with
+    /// some, "Commit" with none. `total` counts the files that can be ticked.
+    public static func commitTitle(selected: Int, of total: Int) -> String {
+        if selected == 0 { return Strings.Actions.commit }
+        return selected == total ? Strings.Actions.commit(selected) : Strings.Actions.commit(selected, of: total)
+    }
+
+    /// The Push button: "Push 2 commits", "Push to origin" with no upstream or a gone one, or,
+    /// greyed out, its reason ("Pull first").
+    public static func pushTitle(_ status: RepoStatus, _ availability: Availability) -> String {
+        if let reason = availability.reason { return reason }
+        guard let upstream = status.upstream, !upstream.gone else { return Strings.Actions.pushToOrigin }
+        return Strings.Actions.push(upstream.ahead)
+    }
+
+    /// The Repository menu's Push item: "Push to origin" when it publishes (layout §(c)).
+    public static func pushMenuTitle(_ state: RepoState) -> String {
+        guard case .ready(let status) = state, case .branch = status.head,
+            status.upstream == nil || status.upstream?.gone == true
+        else { return Strings.Menu.push }
+        return Strings.Actions.pushToOrigin
+    }
+
+    /// The hint bar for a repo: ⌘↩ first when it commits or pushes (also while commit is greyed
+    /// out, so ⌘↩ can say why), then Terminal and Finder; with no ⌘↩, Add Repo.
+    public static func hints(commit: Availability, commandReturn: CommandReturn) -> [Hint] {
+        if commandReturn == .commit || commit != .hidden { return [Strings.Hints.commit] + Strings.Hints.repoActions }
+        if commandReturn == .push { return [Strings.Hints.push] + Strings.Hints.repoActions }
+        return Strings.Hints.repo
     }
 }
 

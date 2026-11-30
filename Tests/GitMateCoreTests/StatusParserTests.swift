@@ -158,11 +158,15 @@ import Testing
 
     @Test func secretLookingNames() {
         for name in [
-            ".env", ".env.local", "config/.ENV.prod", "server.pem", "a/b/tls.KEY", "id_rsa", "id_rsa.pub", "cert.p12",
+            ".env", ".env.local", "config/.ENV.prod", "server.pem", "a/b/tls.KEY", "id_rsa", "id_ed25519", "id_ecdsa",
+            "cert.p12", "key.P8", "a.pfx", "vault.kdbx", "credentials.json", "credentials-prod.json",
         ] {
             #expect(SecretNames.matches(name), "\(name)")
         }
-        for name in ["environment.md", "pem.txt", "keys/readme", "my_id_rsa_notes", ".envrc.d/x"] {
+        for name in [
+            "environment.md", "pem.txt", "keys/readme", "my_id_rsa_notes", ".envrc.d/x", "id_rsa.pub", "id_ed25519.pub",
+            "credentials.yaml",
+        ] {
             #expect(!SecretNames.matches(name), "\(name)")
         }
     }

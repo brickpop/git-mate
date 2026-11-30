@@ -54,7 +54,11 @@ private struct RepoSplitView: View {
                 } else {
                     Spacer()
                 }
-                HintBar(hints: Strings.Hints.repo, notice: model.notice)
+                HintBar(
+                    hints: selected.map {
+                        RepoPresentation.hints(commit: $0.availability(.commit), commandReturn: $0.commandReturn)
+                    } ?? Strings.Hints.repo,
+                    notice: model.notice, reason: commands.selection.reason)
             }
         }
         .navigationTitle(selected?.name ?? Strings.appName)

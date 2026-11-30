@@ -101,6 +101,8 @@ struct ProblemNotice<Actions: View>: View {
                     HUDStyle.Colors.codeBackground, in: RoundedRectangle(cornerRadius: HUDStyle.Drawer.cornerRadius))
             }
         }
+        // A new problem starts with its details closed.
+        .onChange(of: [text, details]) { showsDetails.wrappedValue = false }
     }
 }
 

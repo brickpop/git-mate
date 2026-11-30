@@ -46,6 +46,9 @@ enum MainMenu {
         view.delegate = viewDelegate
 
         let repository = NSMenu(title: Strings.Menu.repository)
+        repository.addItem(item(Strings.Menu.commit, #selector(AppDelegate.commitOrPush(_:)), "\r"))
+        repository.addItem(item(Strings.Menu.push, #selector(AppDelegate.push(_:)), "p"))
+        repository.addItem(.separator())
         repository.addItem(item(Strings.Menu.openInTerminal, #selector(AppDelegate.openInTerminal(_:)), "t"))
         repository.addItem(item(Strings.Menu.showInFinder, #selector(AppDelegate.showInFinder(_:)), "R"))
 

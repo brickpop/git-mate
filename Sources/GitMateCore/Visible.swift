@@ -2,8 +2,9 @@
 /// safely be shown (§9, S5). Every character that is invisible or moves other text is replaced
 /// by a visible escape such as `\u{202E}`, so a name can't hide its real end or reorder what
 /// follows it: control characters, format characters (the bidi controls, zero-width spaces, the
-/// byte order mark) and the line and paragraph separators. A backslash becomes `\\`, so two
-/// different texts never look the same.
+/// byte order mark) and the line and paragraph separators. A byte of a file name that isn't
+/// UTF-8, kept by `GitPath`, shows as `\x{E9}`. A backslash becomes `\\`, so two different
+/// texts never look the same.
 public enum Visible {
     /// The format characters left as they are: the zero-width joiners that emoji sequences and
     /// some scripts need, and which can't reorder or hide text.
@@ -29,7 +30,8 @@ public enum Visible {
     }
 
     private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
+        if GitPath.keptByte(scalar) != nil { return true }
+        return switch scalar.properties.generalCategory {
         case .control, .lineSeparator, .paragraphSeparator: true
         case .format: !joiners.contains(scalar.value)
         default: false
@@ -37,7 +39,8 @@ public enum Visible {
     }
 
     private static func escape(_ scalar: Unicode.Scalar) -> String {
-        switch scalar {
+        if let byte = GitPath.keptByte(scalar) { return "\\x{" + String(byte, radix: 16, uppercase: true) + "}" }
+        return switch scalar {
         case "\n": "\\n"
         case "\t": "\\t"
         case "\r": "\\r"

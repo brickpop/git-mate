@@ -64,10 +64,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let commands, let item = commands.selected { commands.showInFinder(item) }
     }
 
+    /// ⌘↩: commit, or push, or the hint bar says why not.
+    @objc func commitOrPush(_ sender: Any?) {
+        if let commands, let item = commands.selected { commands.commitOrPush(item) }
+    }
+
+    /// ⌘P: push, or publish to origin.
+    @objc func push(_ sender: Any?) {
+        commands?.selected?.push()
+    }
+
     /// ⌘1–⌘9: the item's tag is the repo's place in the list.
     @objc func goToRepo(_ sender: NSMenuItem) {
         guard let commands, commands.model.repos.indices.contains(sender.tag) else { return }
-        commands.select(commands.model.repos[sender.tag].id)
+        commands.select(commands.model.repos[sender.tag].id, focus: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -81,6 +91,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return commands.selected != nil && !(window?.firstResponder is NSText)
         case #selector(openInTerminal(_:)), #selector(showInFinder(_:)):
             return commands.selected.map(commands.hasFolder) ?? false
+        case #selector(commitOrPush(_:)):
+            // Enabled whenever a repo's status is shown, so that ⌘↩ can say why it does nothing.
+            guard let item = commands.selected, case .ready = item.state else { return false }
+            menuItem.title = item.commandReturn == .push ? Strings.Menu.push : Strings.Menu.commit
+            return true
+        case #selector(push(_:)):
+            guard let item = commands.selected else { return false }
+            menuItem.title = RepoPresentation.pushMenuTitle(item.state)
+            return item.availability(.push) == .enabled
         default:
             return true
         }
@@ -92,15 +111,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         MainMenu.updateGoToItems(in: menu, names: commands?.model.repos.map(\.name) ?? [])
     }
 
-    /// The real git and `~/Library/Application Support/GitMate`. A debug build started with
+    /// The real git, `~/Library/Application Support/GitMate` and `~/Library/Caches/GitMate`. A debug build started with
     /// GITMATE_FIXTURES=1 shows the core's fixtures instead: one repo in each state, on a fake git.
     private static func ports() -> AppModel.Ports {
         #if DEBUG
             if ProcessInfo.processInfo.environment["GITMATE_FIXTURES"] == "1" { return Fixture.ports() }
         #endif
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return AppModel.Ports(
-            runner: POSIXProcessRunner(), dataFolder: support.appendingPathComponent(Strings.appName))
+            runner: POSIXProcessRunner(), dataFolder: support.appendingPathComponent(Strings.appName),
+            cacheFolder: caches.appendingPathComponent(Strings.appName))
     }
 
     // MARK: Window

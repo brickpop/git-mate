@@ -55,3 +55,52 @@ import Testing
         #expect(model.repos.first?.state == .loading)
     }
 }
+
+/// The step 2 fixtures: the message, a refused commit, a rejected push, no origin.
+@MainActor
+@Suite struct ActionFixtureTests {
+    private func item(_ fixture: Fixture) async throws -> (AppModel, RepoItem) {
+        let model = AppModel(ports: Fixture.ports([fixture]))
+        model.start()
+        await model.idle()
+        return (model, try #require(model.repos.first))
+    }
+
+    @Test func theDefaultMessageNamesTheLargestChanges() async throws {
+        let (model, repo) = try await item(.changes)
+        repo.select()
+        await model.idle()
+        #expect(repo.draft == Draft(text: "Update New.swift, App.swift and 3 more", isDefault: true))
+        #expect(repo.commandReturn == .commit)
+    }
+
+    @Test func aHookThatRefusesKeepsTheMessage() async throws {
+        let (model, repo) = try await item(.hookFails)
+        repo.editMessage("Fix the login")
+        #expect(await repo.commit() == false)
+        await model.idle()
+        #expect(repo.problem?.action == .commit)
+        #expect(repo.problem?.summary == "husky - pre-commit hook exited with code 1 (error)")
+        #expect(repo.draft == Draft(text: "Fix the login", isDefault: false))
+    }
+
+    @Test func aRejectedPushSaysSo() async throws {
+        let (model, repo) = try await item(.pushRejected)
+        #expect(repo.commandReturn == .push)
+        repo.push()
+        await model.idle()
+        #expect(repo.problem?.summary == "! [rejected] main -> main (fetch first)")
+        #expect(repo.problem?.details.contains("! [rejected] main -> main (fetch first)") == true)
+        #expect(repo.needsAttention)
+    }
+
+    @Test func publishingWithoutOriginSaysSo() async throws {
+        let (model, repo) = try await item(.noOrigin)
+        repo.push()
+        await model.idle()
+        #expect(
+            repo.problem
+                == Problem(
+                    action: .push, summary: "This repo has no remote named origin.", details: "", offersTerminal: true))
+    }
+}

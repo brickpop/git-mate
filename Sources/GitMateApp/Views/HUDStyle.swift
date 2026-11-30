@@ -104,6 +104,14 @@ enum HUDStyle {
         static let gap: CGFloat = 8
     }
 
+    /// The commit message field, above the action row.
+    enum Message {
+        static let height: CGFloat = 72
+        static let cornerRadius: CGFloat = 8
+        /// Between the border and the text.
+        static let inset: CGFloat = 6
+    }
+
     /// The branch chip in the header, in HeadsUp's model chip style.
     enum BranchChip {
         static let height: CGFloat = 24

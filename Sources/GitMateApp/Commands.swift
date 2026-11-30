@@ -2,14 +2,27 @@ import AppKit
 import GitMateCore
 import Observation
 
-/// The repo selected in the sidebar. It belongs to the window, not to the core.
+/// The window's own state, not the core's: the repo selected in the sidebar, whether its view
+/// should take focus, and why ⌘↩ did nothing.
 @MainActor
 @Observable
 final class Selection {
     private(set) var id: RepoID?
+    /// Set by a selection that should move focus into the repo's view (a click, ⌘1–⌘9, ↩, an add):
+    /// to the message field, or else the primary button (layout › Keyboard). What takes focus
+    /// clears it; a view with neither clears it too, so focus stays in the sidebar. A selection
+    /// with ↑↓ clears it.
+    var wantsFocus = false
+    /// Why ⌘↩ did nothing, for the hint bar to show for a moment.
+    private(set) var reason: Notice?
 
-    func select(_ id: RepoID?) {
+    func select(_ id: RepoID?, focus: Bool) {
         self.id = id
+        wantsFocus = focus
+    }
+
+    func say(_ text: String) {
+        reason = Notice(id: (reason?.id ?? 0) + 1, text: text)
     }
 }
 
@@ -33,14 +46,33 @@ final class Commands {
         model.repos.first { $0.id == selection.id }
     }
 
-    func select(_ id: RepoID?) {
-        selection.select(id)
+    /// Selects a repo, which then reads its change sizes for the default message. With `focus`,
+    /// its view takes focus once it is shown.
+    func select(_ id: RepoID?, focus: Bool = false) {
+        selection.select(id, focus: focus)
+        selected?.select()
     }
 
     /// Keeps a repo selected while there are any: the first one when nothing (or a removed
     /// repo) is selected.
     func keepSelection() {
         if selected == nil { select(model.repos.first?.id) }
+    }
+
+    // MARK: Commit and push
+
+    /// ⌘↩: commits, or pushes, as the core says; otherwise the hint bar says why. Never pulls.
+    func commitOrPush(_ item: RepoItem) {
+        switch item.commandReturn {
+        case .commit: commit(item)
+        case .push: item.push()
+        case .none(let reason): selection.say(reason)
+        }
+    }
+
+    /// Commits the ticked files. A failed commit keeps the message and shows the problem.
+    func commit(_ item: RepoItem) {
+        Task { _ = await item.commit() }
     }
 
     // MARK: Adding repos
@@ -60,12 +92,12 @@ final class Commands {
     }
 
     /// Adds folders from the picker, a drop or the Dock icon, at `index` in the list (the end
-    /// when nil), then selects the first one: added, or already there.
+    /// when nil), then selects the first one, added or already there, ready for its message.
     func add(_ folders: [URL], at index: Int? = nil) {
         guard !folders.isEmpty else { return }
         Task {
             let ids = await model.add(folders, at: index)
-            if let first = ids.first { select(first) }
+            if let first = ids.first { select(first, focus: true) }
         }
     }
 
@@ -89,7 +121,7 @@ final class Commands {
         let id = item.id
         Task {
             guard await run(panel), let folder = panel.url else { return }
-            if let located = await model.relocate(id, to: folder) { select(located) }
+            if let located = await model.relocate(id, to: folder) { select(located, focus: true) }
         }
     }
 

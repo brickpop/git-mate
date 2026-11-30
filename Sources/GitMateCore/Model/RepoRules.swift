@@ -47,6 +47,34 @@ public enum RepoRules {
         }
     }
 
+    /// What ⌘↩ does (§3.1). With changes, it commits, or does nothing with commit's reason: it
+    /// never pushes while there are changes. Without, it pushes when push is enabled. It never
+    /// pulls (CEO): when only a pull would help, the reason says to pull with ⇧⌘P (layout §(c)).
+    /// Otherwise it does nothing, with push's reason.
+    public static func commandReturn(
+        state: RepoState, activity: RepoAction?, selected: [Change], message: String
+    ) -> CommandReturn {
+        func offer(_ action: RepoAction) -> Availability {
+            availability(action, state: state, activity: activity, selected: selected, message: message)
+        }
+        guard case .ready(let status) = state else { return .none(reason: Strings.Reason.nothingToCommitOrPush) }
+        // A merge in progress or a conflict: the warning line says why nothing is offered.
+        if isBlocked(status), let blocked = warning(state: state) { return .none(reason: blocked) }
+        if !status.changes.isEmpty {
+            switch offer(.commit) {
+            case .enabled: return .commit
+            case .disabled(let reason): return .none(reason: reason)
+            case .hidden: return .none(reason: Strings.Reason.nothingToCommitOrPush)
+            }
+        }
+        if offer(.pull) == .enabled { return .none(reason: Strings.Reason.nothingToCommitPullWith) }
+        switch offer(.push) {
+        case .enabled: return .push
+        case .disabled(let reason): return .none(reason: reason)
+        case .hidden: return .none(reason: Strings.Reason.nothingToCommitOrPush)
+        }
+    }
+
     /// The line under the repo's header (§3.1), or nil. Blocking lines come first.
     public static func warning(state: RepoState) -> String? {
         guard case .ready(let status) = state else { return nil }

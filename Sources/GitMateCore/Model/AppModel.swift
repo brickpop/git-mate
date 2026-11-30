@@ -10,18 +10,21 @@ public final class AppModel {
         public let runner: ProcessRunner
         /// Where `repos.json` lives. Nil keeps the list in memory only.
         public let dataFolder: URL?
+        /// Where commit message files go while a commit runs: `~/Library/Caches/GitMate` (§7).
+        public let cacheFolder: URL
         /// The app's own environment: the start for git's when the login shell can't be read.
         public let environment: [String: String]
         public let home: String
         public let loginShell: String
 
         public init(
-            runner: ProcessRunner, dataFolder: URL?,
+            runner: ProcessRunner, dataFolder: URL?, cacheFolder: URL,
             environment: [String: String] = ProcessInfo.processInfo.environment,
             home: String = NSHomeDirectory(), loginShell: String = ShellEnvironment.loginShell
         ) {
             self.runner = runner
             self.dataFolder = dataFolder
+            self.cacheFolder = cacheFolder
             self.environment = environment
             self.home = home
             self.loginShell = loginShell
@@ -177,8 +180,21 @@ public final class AppModel {
         if let failure = file.write(entries) { tell(failure) }
     }
 
+    /// The git the user's actions run, once git is found.
+    var actions: GitActions? {
+        reader.map { GitActions(runner: $0.runner, setup: $0.setup, cacheFolder: ports.cacheFolder) }
+    }
+
+    /// The repo selected in the window: the only one whose change sizes are read (§5.10).
+    private(set) var selectedID: RepoID?
+
+    /// A repo became selected (`RepoItem.select()`).
+    func selected(_ item: RepoItem) {
+        selectedID = item.id
+    }
+
     /// Shows `text` in the footer, as a new notice.
-    private func tell(_ text: String) {
+    func tell(_ text: String) {
         notice = Notice(id: (notice?.id ?? 0) + 1, text: text)
     }
 

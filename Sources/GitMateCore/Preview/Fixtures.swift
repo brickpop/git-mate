@@ -12,6 +12,12 @@ import Foundation
 public enum Fixture: String, CaseIterable, Sendable {
     case clean, changes, ahead, behind, diverged, divergedWithChanges, noUpstream, upstreamGone, detached, unborn
     case merging, conflicted, stashed, secrets, needsApproval, failed, missing, loading
+    /// Commit fails: a pre-commit hook refuses it.
+    case hookFails
+    /// Push is rejected: the remote has new commits.
+    case pushRejected
+    /// No upstream and no remote named origin: Publish says so.
+    case noOrigin
 
     /// Ports with a fake git that answers for `fixtures`, which are listed in this order.
     public static func ports(_ fixtures: [Fixture] = allCases) -> AppModel.Ports {
@@ -30,7 +36,8 @@ public enum Fixture: String, CaseIterable, Sendable {
         let entries = fixtures.map { RepoEntry(path: realRoot + "/" + $0.rawValue) }
         _ = ReposFile(folder: data).write(entries)
         return AppModel.Ports(
-            runner: runner(), dataFolder: data, environment: ["PATH": "/usr/bin:/bin", "HOME": realRoot],
+            runner: runner(), dataFolder: data, cacheFolder: root.appendingPathComponent("cache"),
+            environment: ["PATH": "/usr/bin:/bin", "HOME": realRoot],
             home: realRoot, loginShell: "/bin/sh")
     }
 
@@ -65,6 +72,34 @@ public enum Fixture: String, CaseIterable, Sendable {
             var config = Fixture.standardConfig
             if self == .needsApproval { config += ["local", "core.sshcommand\nssh -i ~/.ssh/work"] }
             return ok(config.joined(separator: "\0") + "\0")
+        case "add", "fetch":
+            return ok("")
+        case "commit":
+            guard self != .hookFails else {
+                return GitResult(
+                    exit: .code(1),
+                    stderr: Data("husky - pre-commit hook exited with code 1 (error)\nlint: 3 problems\n".utf8))
+            }
+            return ok("[main 6b4ee97] Update App.swift\n")
+        case "push":
+            guard self != .pushRejected else {
+                return GitResult(
+                    exit: .code(1),
+                    stderr: Data(
+                        ("To https://github.com/brickpop/git-mate.git\n ! [rejected] main -> main (fetch first)\n"
+                            + "error: failed to push some refs to 'https://github.com/brickpop/git-mate.git'\n").utf8))
+            }
+            return ok("")
+        case "remote":
+            return ok(self == .noOrigin ? "upstream\n" : "origin\n")
+        case "diff":
+            // The tracked changes of `.changes`, as `git diff --numstat -z HEAD` prints them.
+            guard self == .changes else { return ok("") }
+            let records = [
+                "12\t3\tSources/App.swift", "40\t0\tSources/New.swift", "0\t7\tdocs/Old.md", "0\t0\t", "readme.txt",
+                "README.md",
+            ]
+            return ok(records.joined(separator: "\0") + "\0")
         case "status":
             switch self {
             case .loading:
@@ -113,6 +148,9 @@ public enum Fixture: String, CaseIterable, Sendable {
         let untracked = "? notes/todo with spaces.txt"
         switch self {
         case .clean, .loading, .failed, .missing, .needsApproval: return tracking(ahead: 0, behind: 0)
+        case .hookFails: return tracking(ahead: 0, behind: 0) + [modified, added]
+        case .pushRejected: return tracking(ahead: 1, behind: 0)
+        case .noOrigin: return branch
         case .changes: return tracking(ahead: 0, behind: 0) + [modified, added, deleted] + renamed + [untracked]
         case .ahead: return tracking(ahead: 2, behind: 0)
         case .behind: return tracking(ahead: 0, behind: 3)

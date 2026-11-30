@@ -151,12 +151,66 @@ import Testing
         #expect(RepoPresentation.problemLine(problem(.fetch, "auth failed")) == "Couldn't fetch: auth failed")
         #expect(RepoPresentation.problemLine(problem(.commit, "hook refused")) == "Commit failed: hook refused")
         #expect(RepoPresentation.problemLine(problem(nil, "fatal: bad object")) == "fatal: bad object")
+        let noOrigin = Problem(
+            action: .push, summary: "This repo has no remote named origin.", details: "", offersTerminal: true)
+        #expect(RepoPresentation.problemLine(noOrigin) == "This repo has no remote named origin.")
     }
 
     @Test func availabilityGivesItsReasonOnlyWhenDisabled() {
         #expect(Availability.disabled(reason: "Pull first").reason == "Pull first")
         #expect(Availability.enabled.reason == nil)
         #expect(Availability.hidden.reason == nil)
+    }
+
+    // MARK: Commit and push
+
+    @Test func theCommitButtonCountsTheTickedFiles() {
+        #expect(RepoPresentation.commitTitle(selected: 5, of: 5) == "Commit 5 files")
+        #expect(RepoPresentation.commitTitle(selected: 1, of: 1) == "Commit 1 file")
+        #expect(RepoPresentation.commitTitle(selected: 3, of: 5) == "Commit 3 of 5 files")
+        #expect(RepoPresentation.commitTitle(selected: 0, of: 5) == "Commit")
+    }
+
+    @Test func aConflictedFileIsNotCountedAmongTheFilesToTick() {
+        let changes = [change("a"), change("b"), change("c", .conflicted)]
+        let ticks = RepoPresentation.ticks(selected: [changes[0]], changes: changes)
+        #expect(ticks.ticked == 1)
+        #expect(ticks.of == 2)
+    }
+
+    @Test func thePushButtonNamesWhatItPushesOrWhyItCant() {
+        #expect(RepoPresentation.pushTitle(status(upstream: upstream(ahead: 2)), .enabled) == "Push 2 commits")
+        #expect(RepoPresentation.pushTitle(status(upstream: upstream(ahead: 1)), .enabled) == "Push 1 commit")
+        #expect(RepoPresentation.pushTitle(status(upstream: nil), .enabled) == "Push to origin")
+        #expect(RepoPresentation.pushTitle(status(upstream: upstream(gone: true)), .enabled) == "Push to origin")
+        let behind = status(upstream: upstream(behind: 2))
+        #expect(RepoPresentation.pushTitle(behind, .disabled(reason: "Pull first")) == "Pull first")
+    }
+
+    @Test func thePushMenuItemSaysWhenItPublishes() {
+        #expect(RepoPresentation.pushMenuTitle(.ready(status(upstream: upstream(ahead: 1)))) == "Push")
+        #expect(RepoPresentation.pushMenuTitle(.ready(status(upstream: nil))) == "Push to origin")
+        #expect(RepoPresentation.pushMenuTitle(.ready(status(upstream: upstream(gone: true)))) == "Push to origin")
+        #expect(
+            RepoPresentation.pushMenuTitle(.ready(status(head: .detached(oid: "a1b2c3d"), upstream: nil))) == "Push")
+        #expect(RepoPresentation.pushMenuTitle(.loading) == "Push")
+    }
+
+    @Test func theHintBarLeadsWithWhatCommandReturnDoes() {
+        let keys = { (hints: [Hint]) in hints.map { "\($0.keys.joined()) \($0.label)" } }
+        #expect(
+            keys(RepoPresentation.hints(commit: .enabled, commandReturn: .commit))
+                == ["⌘↩ commit", "⌘T terminal", "⇧⌘R Finder"])
+        // Nothing ticked: ⌘↩ stays in the bar, and pressing it says why.
+        let nothingTicked = RepoPresentation.hints(
+            commit: .disabled(reason: "Select a file first"), commandReturn: .none(reason: "Select a file first"))
+        #expect(keys(nothingTicked).first == "⌘↩ commit")
+        #expect(
+            keys(RepoPresentation.hints(commit: .hidden, commandReturn: .push))
+                == ["⌘↩ push", "⌘T terminal", "⇧⌘R Finder"])
+        #expect(
+            keys(RepoPresentation.hints(commit: .hidden, commandReturn: .none(reason: "Nothing to commit or push.")))
+                == ["⌘T terminal", "⇧⌘R Finder", "⌘O add repo"])
     }
 
     // MARK: Helpers

@@ -114,12 +114,23 @@ public struct Problem: Equatable, Sendable {
     public let summary: String
     /// git's whole output, redacted, for Show Details.
     public let details: String
+    /// GitMate's own sentence about something only a terminal can fix ("This repo has no remote
+    /// named origin."): the notice shows it as it is, with Open in Terminal.
+    public let offersTerminal: Bool
 
-    public init(action: RepoAction?, summary: String, details: String) {
+    public init(action: RepoAction?, summary: String, details: String, offersTerminal: Bool = false) {
         self.action = action
         self.summary = summary
         self.details = details
+        self.offersTerminal = offersTerminal
     }
+}
+
+/// What ⌘↩ does now (§3.1): commit, push, or nothing, with the reason the hint bar shows.
+public enum CommandReturn: Equatable, Sendable {
+    case commit
+    case push
+    case none(reason: String)
 }
 
 /// The commit message being written for a repo (§3.3).
