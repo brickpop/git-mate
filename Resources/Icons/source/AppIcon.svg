@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- The standard git branch icon (a line, a branch curving off, three hollow points): white on a dark indigo square. -->
+  <!-- A fork: one line that splits into two branches, each ending in an arrow. White on a dark indigo square. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#45425f"/>
@@ -7,11 +7,10 @@
     </linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <g fill="none" stroke="#ffffff" stroke-width="48" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="368" cy="368" r="72"/>
-    <path d="M368 440 V584"/>
-    <circle cx="656" cy="368" r="72"/>
-    <circle cx="368" cy="656" r="72"/>
-    <path d="M656 440 A216 216 0 0 1 440 656"/>
+  <g fill="none" stroke="#ffffff" stroke-width="56" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 748 V600 C512 500 440 420 340 320"/>
+    <path d="M512 600 C512 500 584 420 684 320"/>
+    <path d="M460 300 H320 V440"/>
+    <path d="M564 300 H704 V440"/>
   </g>
 </svg>
