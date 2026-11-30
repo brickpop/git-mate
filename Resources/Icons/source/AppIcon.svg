@@ -1,17 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- A branch that leaves main and joins it again: white outlines on a dark rounded square. -->
+  <!-- The standard git branch icon (a line, a branch curving off, hollow points): white on a dark indigo square. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3a3f4b"/>
-      <stop offset="1" stop-color="#1e2129"/>
+      <stop offset="0" stop-color="#45425f"/>
+      <stop offset="1" stop-color="#262436"/>
     </linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <g fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round">
-    <circle cx="384" cy="300" r="68"/>
-    <circle cx="640" cy="300" r="68"/>
-    <circle cx="384" cy="724" r="68"/>
-    <path d="M384 368 V656"/>
-    <path d="M640 368 C640 490 384 470 384 600"/>
+  <g fill="none" stroke="#ffffff" stroke-width="48" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M368 296 V584"/>
+    <circle cx="656" cy="368" r="72"/>
+    <circle cx="368" cy="656" r="72"/>
+    <path d="M656 440 A216 216 0 0 1 440 656"/>
   </g>
 </svg>
