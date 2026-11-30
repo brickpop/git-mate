@@ -1,6 +1,6 @@
 # Icons
 
-The source (SVG) is `source/AppIcon.svg`: the standard git branch icon (a line, a branch curving off, hollow points), in white on a dark indigo gradient square (RGB 69,66,95 to 38,36,54). The file the app uses is `Resources/AppIcon.icns`, the app icon at 16–1024 px, named by `CFBundleIconFile = AppIcon` in Info.plist.
+The source (SVG) is `source/AppIcon.svg`: the standard git branch icon (a line, a branch curving off, three hollow points), in white on a dark indigo gradient square (RGB 69,66,95 to 38,36,54). The file the app uses is `Resources/AppIcon.icns`, the app icon at 16–1024 px, named by `CFBundleIconFile = AppIcon` in Info.plist.
 
 ## Rebuilding
 
