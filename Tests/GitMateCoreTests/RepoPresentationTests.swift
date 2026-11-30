@@ -202,17 +202,27 @@ import typealias Foundation.TimeInterval
     // The hint bar per state, as the layout's table (§(c)) lists it, from the core's own rules.
     @Test func theHintBarFollowsTheLayoutTable() {
         let changes = [change("a")]
-        #expect(hints(status(upstream: upstream(), changes: changes)) == ["⌘↩ commit", "⌘R fetch"])
+        #expect(hints(status(upstream: upstream(), changes: changes)) == ["⌘↩ commit", "⌘R fetch", "⌘B branch"])
         #expect(
-            hints(status(upstream: upstream(behind: 2), changes: changes)) == ["⌘↩ commit", "⇧⌘P pull", "⌘R fetch"])
+            hints(status(upstream: upstream(behind: 2), changes: changes))
+                == ["⌘↩ commit", "⇧⌘P pull", "⌘R fetch", "⌘B branch"])
         // Nothing ticked: ⌘↩ stays in the bar, and pressing it says why.
         #expect(hints(status(upstream: upstream(), changes: changes), selected: []).first == "⌘↩ commit")
-        #expect(hints(status(upstream: upstream(ahead: 2))) == ["⌘↩ push", "⌘R fetch"])
-        #expect(hints(status(upstream: nil)) == ["⌘↩ push", "⌘R fetch"])
-        #expect(hints(status(upstream: upstream(behind: 3))) == ["⇧⌘P pull", "⌘R fetch"])
-        #expect(hints(status(upstream: upstream(ahead: 1, behind: 2))) == ["⌘T terminal", "⌘R fetch"])
-        #expect(hints(status(upstream: upstream())) == ["⌘R fetch", "⌘O add repo"])
+        #expect(hints(status(upstream: upstream(ahead: 2))) == ["⌘↩ push", "⌘R fetch", "⌘B branch"])
+        #expect(hints(status(upstream: nil)) == ["⌘↩ push", "⌘R fetch", "⌘B branch"])
+        #expect(hints(status(upstream: upstream(behind: 3))) == ["⇧⌘P pull", "⌘R fetch", "⌘B branch"])
+        #expect(hints(status(upstream: upstream(ahead: 1, behind: 2))) == ["⌘T terminal", "⌘R fetch", "⌘B branch"])
+        #expect(hints(status(upstream: upstream())) == ["⌘R fetch", "⌘B branch", "⌘O add repo"])
+        // A merge in progress offers only fetch.
+        #expect(hints(status(upstream: upstream(), operation: .merging)) == ["⌘R fetch", "⌘O add repo"])
         #expect(hints(state: .missing) == ["⌘T terminal", "⇧⌘R Finder", "⌘O add repo"])
+    }
+
+    @Test func popStashCountsOnlyWhenThereAreSeveral() {
+        #expect(RepoPresentation.popTitle(stashCount: 1) == "Pop stash")
+        #expect(RepoPresentation.popTitle(stashCount: 3) == "Pop stash (3)")
+        #expect(RepoPresentation.popMenuTitle(stashCount: 1) == "Pop Stash")
+        #expect(RepoPresentation.popMenuTitle(stashCount: 2) == "Pop Stash (2)")
     }
 
     @Test func theFetchedLineRoundsDown() {

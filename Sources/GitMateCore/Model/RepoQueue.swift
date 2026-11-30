@@ -11,6 +11,8 @@ final class RepoQueue {
         case refresh
         /// An automatic fetch (§5.2).
         case fetch
+        /// The branch list, for the menu (§5.7).
+        case branches
         case action(RepoAction)
     }
 

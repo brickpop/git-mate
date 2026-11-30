@@ -92,15 +92,49 @@ struct GitActions: Sendable {
         let inProgress = await git(
             ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], in: repo, timeout: GitReader.readTimeout)
         guard inProgress.succeeded else { return problem }
-        let unmerged = await git(
-            ["diff", "--name-only", "--diff-filter=U", "-z"], in: repo, timeout: GitReader.readTimeout)
-        let conflicts = unmerged.succeeded ? unmerged.stdout.split(separator: 0).count : 0
+        let conflicts = await conflictedFiles(repo)
         let abort = await git(["merge", "--abort"], in: repo, timeout: Self.hookTimeout)
         guard abort.succeeded else { return Problem(action: .merge, result: abort) }
         guard conflicts > 0 else { return problem }
         return Problem(
             action: .merge, summary: Strings.Merge.conflicts(upstream: upstream, files: conflicts),
             details: problem.details, offersTerminal: true)
+    }
+
+    /// Stash (§5.8): every change, untracked files too.
+    @concurrent
+    func stash(_ repo: String) async -> Problem? {
+        let stash = await git(["stash", "push", "--include-untracked"], in: repo, timeout: Self.hookTimeout)
+        return stash.succeeded ? nil : Problem(action: .stash, result: stash)
+    }
+
+    /// Pop (§5.8): the latest stash. On conflicts git keeps the stash, the repo shows the
+    /// conflicted files, and the problem says how many; otherwise a failure is git's.
+    @concurrent
+    func pop(_ repo: String) async -> Problem? {
+        let pop = await git(["stash", "pop"], in: repo, timeout: Self.hookTimeout)
+        if pop.succeeded { return nil }
+        let problem = Problem(action: .pop, result: pop)
+        let conflicts = await conflictedFiles(repo)
+        guard conflicts > 0 else { return problem }
+        return Problem(
+            action: .pop, summary: Strings.Stash.popConflicts(files: conflicts), details: problem.details,
+            offersTerminal: true)
+    }
+
+    /// How many files are left conflicted, by `git diff --diff-filter=U`; 0 when it can't tell.
+    private func conflictedFiles(_ repo: String) async -> Int {
+        let unmerged = await git(
+            ["diff", "--name-only", "--diff-filter=U", "-z"], in: repo, timeout: GitReader.readTimeout)
+        return unmerged.succeeded ? unmerged.stdout.split(separator: 0).count : 0
+    }
+
+    /// Switch branch (§5.7). `branch` comes from the repo's own branch list, after
+    /// `--end-of-options`. git carries local changes across, or refuses if they would be lost.
+    @concurrent
+    func switchTo(_ repo: String, branch: String) async -> Problem? {
+        let result = await git(["switch", "--end-of-options", branch], in: repo, timeout: Self.hookTimeout)
+        return result.succeeded ? nil : Problem(action: .switchBranch, result: result)
     }
 
     /// Each path as `:(literal)<bytes>`, NUL-separated; with `withOldPaths`, a rename's old path too.

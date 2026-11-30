@@ -6,7 +6,10 @@ import Foundation
 /// file git leaves for an operation in progress) under a new temporary folder, lists them in a
 /// `repos.json` there, and answers git from canned output. `.missing` gets no folder, and
 /// `.loading` never answers its status. Pull and Merge work on `.behind` and `.diverged` (the
-/// status stays as it was). Offline isn't a fixture: call `model.networkChanged(online: false)`.
+/// status stays as it was), and so do Stash, Pop and switching to any of the three branches. Every
+/// repo with a commit shows the same three recent commits, the newest unpushed when ahead or on
+/// `.noUpstream`.
+/// Offline isn't a fixture: call `model.networkChanged(online: false)`.
 ///
 ///     let model = AppModel(ports: Fixture.ports())
 ///     model.start()
@@ -29,6 +32,10 @@ public enum Fixture: String, CaseIterable, Sendable {
     case mergeConflicts
     /// Never fetched by the user: GitMate doesn't contact its remote until ⌘R.
     case notFetched
+    /// A stash whose pop conflicts: git keeps it.
+    case popConflicts
+    /// Changes that a switch would overwrite: git refuses.
+    case switchRefused
 
     /// Ports with a fake git that answers for `fixtures`, which are listed in this order.
     public static func ports(_ fixtures: [Fixture] = allCases) -> AppModel.Ports {
@@ -135,12 +142,42 @@ public enum Fixture: String, CaseIterable, Sendable {
                             + "error: failed to push some refs to 'https://github.com/brickpop/git-mate.git'\n").utf8))
             }
             return ok("")
+        case "stash":
+            guard self == .popConflicts && request.arguments.contains("pop") else { return ok("") }
+            return GitResult(
+                exit: .code(1),
+                stdout: Data(
+                    ("Auto-merging Sources/App.swift\nCONFLICT (content): Merge conflict in Sources/App.swift\n"
+                        + "The stash entry is kept in case you need it again.\n").utf8))
+        case "for-each-ref":
+            return ok("main\nfeature/sidebar\nfix/login\n")
+        case "switch":
+            guard self == .switchRefused else { return ok("") }
+            return GitResult(
+                exit: .code(1),
+                stderr: Data(
+                    ("error: Your local changes to the following files would be overwritten by checkout:\n"
+                        + "\tSources/App.swift\nPlease commit your changes or stash them before you switch branches.\n"
+                        + "Aborting\n").utf8))
+        case "log":
+            let now = Int(Date().timeIntervalSince1970)
+            return ok(
+                Fixture.commits.map { "\($0.hash)\0\($0.hash.prefix(7))\0Ada\0\(now - $0.age)\0\($0.subject)\0\n" }
+                    .joined())
+        case "rev-list":
+            // With no upstream, the commits on no remote: `.noUpstream` has one of its own.
+            let count = request.arguments.contains("--remotes") ? (self == .noUpstream ? 1 : 0) : ahead
+            return ok(Fixture.commits.prefix(count).map { $0.hash + "\n" }.joined())
         case "remote":
             return ok(self == .noOrigin ? "upstream\n" : "origin\n")
         case "diff":
             // The files a merge left conflicted.
             if request.arguments.contains("--diff-filter=U") {
-                return ok(self == .mergeConflicts ? "Sources/App.swift\0README.md\0" : "")
+                switch self {
+                case .mergeConflicts: return ok("Sources/App.swift\0README.md\0")
+                case .popConflicts: return ok("Sources/App.swift\0")
+                default: return ok("")
+                }
             }
             // The tracked changes of `.changes`, as `git diff --numstat -z HEAD` prints them.
             guard self == .changes else { return ok("") }
@@ -175,6 +212,19 @@ public enum Fixture: String, CaseIterable, Sendable {
         "local", "remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*",
     ]
 
+    /// The recent commits every fixture shows, newest first: hash, age in seconds, subject.
+    private static let commits: [(hash: String, age: Int, subject: String)] = [
+        ("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", 2 * 3600, "Add sidebar"),
+        ("9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", 3 * 3600, "Repo status model"),
+        ("1234567890abcdef1234567890abcdef12345678", 26 * 3600, "First window"),
+    ]
+
+    /// How many commits the fixture's branch is ahead of its upstream.
+    private var ahead: Int {
+        let line = statusRecords.first { $0.hasPrefix("# branch.ab +") }
+        return line.flatMap { Int($0.dropFirst("# branch.ab +".count).prefix { $0.isNumber }) } ?? 0
+    }
+
     /// The file git leaves in the git dir while the operation runs.
     private var operationMarker: String? {
         self == .merging ? "MERGE_HEAD" : nil
@@ -201,6 +251,8 @@ public enum Fixture: String, CaseIterable, Sendable {
         case .pushRejected: return tracking(ahead: 1, behind: 0)
         case .noOrigin: return branch
         case .fetching, .fetchFails, .notFetched: return tracking(ahead: 0, behind: 0)
+        case .popConflicts: return tracking(ahead: 0, behind: 0) + ["# stash 1"]
+        case .switchRefused: return tracking(ahead: 0, behind: 0) + [modified]
         case .pullRefused: return tracking(ahead: 0, behind: 3) + [modified]
         case .mergeConflicts: return tracking(ahead: 1, behind: 2)
         case .changes: return tracking(ahead: 0, behind: 0) + [modified, added, deleted] + renamed + [untracked]

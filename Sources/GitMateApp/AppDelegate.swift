@@ -86,6 +86,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         commands?.selected?.merge()
     }
 
+    /// Stash every change, untracked files too.
+    @objc func stash(_ sender: Any?) {
+        commands?.selected?.stash()
+    }
+
+    /// Pop the latest stash.
+    @objc func pop(_ sender: Any?) {
+        commands?.selected?.pop()
+    }
+
+    /// ⌘B: the branch menu, under the branch chip.
+    @objc func switchBranch(_ sender: Any?) {
+        if let commands, let item = commands.selected { commands.showBranchMenu(item) }
+    }
+
     /// ⌘R: fetch this repo now.
     @objc func fetch(_ sender: Any?) {
         commands?.selected?.fetch()
@@ -126,6 +141,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return commands.selected?.availability(.pull) == .enabled
         case #selector(merge(_:)):
             return commands.selected?.availability(.merge) == .enabled
+        case #selector(stash(_:)):
+            return commands.selected?.availability(.stash) == .enabled
+        case #selector(pop(_:)):
+            guard let item = commands.selected else { return false }
+            if case .ready(let status) = item.state {
+                menuItem.title = RepoPresentation.popMenuTitle(stashCount: status.stashCount)
+            }
+            return item.availability(.pop) == .enabled
+        case #selector(switchBranch(_:)):
+            return commands.selected?.availability(.switchBranch) == .enabled
         case #selector(fetch(_:)):
             return commands.selected?.availability(.fetch) == .enabled
         case #selector(fetchAll(_:)):

@@ -51,6 +51,10 @@ enum MainMenu {
         repository.addItem(item(Strings.Menu.pull, #selector(AppDelegate.pull(_:)), "P"))
         repository.addItem(item(Strings.Menu.merge, #selector(AppDelegate.merge(_:)), ""))
         repository.addItem(.separator())
+        repository.addItem(item(Strings.Actions.stash, #selector(AppDelegate.stash(_:)), ""))
+        repository.addItem(item(Strings.Menu.popStash, #selector(AppDelegate.pop(_:)), ""))
+        repository.addItem(item(Strings.Menu.switchBranch, #selector(AppDelegate.switchBranch(_:)), "b"))
+        repository.addItem(.separator())
         repository.addItem(item(Strings.Menu.fetch, #selector(AppDelegate.fetch(_:)), "r"))
         let fetchAll = item(Strings.Menu.fetchAll, #selector(AppDelegate.fetchAll(_:)), "r")
         fetchAll.keyEquivalentModifierMask = [.command, .option]

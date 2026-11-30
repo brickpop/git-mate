@@ -10,6 +10,11 @@ enum Symbols {
     static let behind = "arrow.down"
     /// The branch chip in the header.
     static let branch = "arrow.triangle.branch"
+    /// The ▾ after the branch name: the chip opens a menu.
+    static let menuArrow = "chevron.down"
+    /// The Recent commits disclosure, closed and open.
+    static let disclosureClosed = "chevron.right"
+    static let disclosureOpen = "chevron.down"
     /// The toolbar's Add Repo button.
     static let add = "plus"
     /// Git is missing or too old.

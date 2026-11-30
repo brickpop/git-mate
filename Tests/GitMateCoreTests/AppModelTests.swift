@@ -294,17 +294,19 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: mark))
 
         // Every background git command keeps out of the submodules: reads of the work tree with
-        // `--ignore-submodules=dirty`, the fetch with `--no-recurse-submodules`. Only `rev-parse`
-        // and `config`, which touch neither, may leave the flag out; a new command must be added
-        // here.
+        // `--ignore-submodules=dirty`, the fetch with `--no-recurse-submodules`. Only commands that
+        // read refs and objects, never the work tree, may leave the flag out; a new command must
+        // be added to one list or the other.
         let flags = [
             "status": "--ignore-submodules=dirty", "diff": "--ignore-submodules=dirty",
             "fetch": "--no-recurse-submodules",
         ]
+        let refsOnly = ["rev-parse", "config", "log", "rev-list", "for-each-ref"]
         let runs = runner.requests.filter {
-            $0.background && $0.subcommand != nil && !["rev-parse", "config"].contains($0.subcommand)
+            $0.background && $0.subcommand != nil && !refsOnly.contains($0.subcommand ?? "")
         }
         #expect(Set(runs.compactMap(\.subcommand)) == Set(flags.keys))
+        #expect(runner.requests.contains { $0.background && $0.subcommand == "log" })
         for run in runs {
             #expect(run.arguments.contains(flags[run.subcommand ?? ""] ?? "?"), "\(run.arguments)")
         }

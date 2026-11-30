@@ -114,8 +114,21 @@ enum HUDStyle {
         static let inset: CGFloat = 6
     }
 
+    /// The Recent commits row and list.
+    enum Commits {
+        static let gap: CGFloat = 6
+        static let chevronSize: CGFloat = 10
+        /// The list sits under the title, past the chevron.
+        static let indent: CGFloat = 16
+        /// The ↑ column.
+        static let arrowWidth: CGFloat = 10
+    }
+
     /// The branch chip in the header, in HeadsUp's model chip style.
     enum BranchChip {
+        /// Between the label and the menu arrow.
+        static let gap: CGFloat = 4
+        static let arrowSize: CGFloat = 8
         static let height: CGFloat = 24
         static let padding: CGFloat = 8
         static let cornerRadius: CGFloat = 6

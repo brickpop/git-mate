@@ -133,6 +133,24 @@ public enum CommandReturn: Equatable, Sendable {
     case none(reason: String)
 }
 
+/// One of a repo's recent commits (§5.9). `author` and `subject` are made `Visible`.
+public struct Commit: Hashable, Sendable {
+    public let shortHash: String
+    public let author: String
+    public let date: Date
+    public let subject: String
+    /// On the upstream already; false for the unpushed ones (↑).
+    public let isPushed: Bool
+
+    public init(shortHash: String, author: String, date: Date, subject: String, isPushed: Bool) {
+        self.shortHash = shortHash
+        self.author = author
+        self.date = date
+        self.subject = subject
+        self.isPushed = isPushed
+    }
+}
+
 /// The commit message being written for a repo (§3.3).
 public struct Draft: Equatable, Sendable {
     public var text: String

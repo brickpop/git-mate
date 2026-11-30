@@ -17,6 +17,12 @@ public final class RepoItem {
     public private(set) var fetchedByUser: Bool
     /// The last action that failed (§3.2).
     public private(set) var problem: Problem?
+    /// The last 10 commits, newest first (§5.9): read with the status while the repo is selected.
+    /// Nil until then; `[]` with no commit yet.
+    public private(set) var commits: [Commit]?
+    /// The local branches (§5.7), loaded by `loadBranches()` for the menu. They are git's own
+    /// names, to pass back to `switchTo(branch:)`: show them `Visible`.
+    public private(set) var branches: [String]?
     /// The commit message being written (§3.3).
     public private(set) var draft = Draft(text: "", isDefault: true)
     /// The paths the user unticked (§3.3).
@@ -83,8 +89,8 @@ public final class RepoItem {
 
     // MARK: Selection and message (§3.3)
 
-    /// The repo became selected in the window: it is read again, with its change sizes, for the
-    /// message.
+    /// The repo became selected in the window: it is read again, with its change sizes (for the
+    /// message) and its recent commits.
     public func select() {
         model?.selected(self)
         refresh()
@@ -185,6 +191,40 @@ public final class RepoItem {
         start(.merge) { [id] in await actions.merge(id.path, upstream: name) }
     }
 
+    /// Stash: puts every change away, untracked files too (§5.8).
+    public func stash() {
+        guard availability(.stash) == .enabled, let actions = model?.actions else { return }
+        start(.stash) { [id] in await actions.stash(id.path) }
+    }
+
+    /// Pop stash: brings back the latest stash (§5.8). On conflicts git keeps the stash, and the
+    /// repo shows "Some files have conflicts."
+    public func pop() {
+        guard availability(.pop) == .enabled, let actions = model?.actions else { return }
+        start(.pop) { [id] in await actions.pop(id.path) }
+    }
+
+    /// Reads the local branches, for the branch menu (⌘B, §5.7). `now`: the menu is opening, so it
+    /// goes ahead of background work, cancelling an automatic fetch, and the menu fills at once.
+    /// Otherwise it is a background job, for reading the list ahead when a repo is selected: it
+    /// waits its turn and cancels nothing.
+    public func loadBranches(now: Bool = true) {
+        guard model?.reader != nil else { return }
+        queue.add(.branches, user: now) { [weak self] in
+            guard let self, let reader = self.model?.reader else { return }
+            if let names = await reader.branches(self.id.path) { self.branches = names }
+        }
+    }
+
+    /// Switches to `branch`, one of `branches` (§5.7); any other name does nothing. git carries
+    /// the changes across, or refuses and `problem` says why.
+    public func switchTo(branch: String) {
+        guard availability(.switchBranch) == .enabled, let actions = model?.actions,
+            branches?.contains(branch) == true
+        else { return }
+        start(.switchBranch) { [id] in await actions.switchTo(id.path, branch: branch) }
+    }
+
     // MARK: Inside the core
 
     /// Queues an automatic fetch (§5.2) unless the user never fetched this repo, one is waiting
@@ -252,8 +292,9 @@ public final class RepoItem {
     }
 
     /// Reads the repo again, in the background (§5.1), then, while it is selected, the sizes of
-    /// its changes, in the same job, so they always match the status just read. A refresh
-    /// already waiting isn't queued twice.
+    /// its changes and its recent commits, in the same job, so they always match the status just
+    /// read. Every action ends with a refresh, so commits it adds show at once. A refresh already
+    /// waiting isn't queued twice.
     func refresh() {
         queue.add(.refresh, user: false) { [weak self] in
             guard let self, let reader = self.model?.reader else { return }
@@ -264,6 +305,7 @@ public final class RepoItem {
             guard self.model?.selectedID == self.id, case .ready(let status) = result.state else { return }
             self.sizes = await reader.sizes(self.id.path, status: status)
             self.updateDefaultMessage()
+            if let commits = await reader.commits(self.id.path, status: status) { self.commits = commits }
         }
     }
 

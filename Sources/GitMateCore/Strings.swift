@@ -39,6 +39,9 @@ public enum Strings {
         public static let merge = "Merge"
         public static let fetch = "Fetch"
         public static let fetchAll = "Fetch All"
+        public static let switchBranch = "Switch Branch…"
+        public static let popStash = "Pop Stash"
+        public static func popStash(_ count: Int) -> String { "Pop Stash (\(count))" }
         public static let openInTerminal = "Open in Terminal"
         public static let showInFinder = "Show in Finder"
 
@@ -118,6 +121,9 @@ public enum Strings {
         public static func commit(_ selected: Int, of total: Int) -> String { "Commit \(selected) of \(total) files" }
         public static func push(_ commits: Int) -> String { commits == 1 ? "Push 1 commit" : "Push \(commits) commits" }
         public static let pushToOrigin = "Push to origin"
+        public static let stash = "Stash"
+        public static let popStash = "Pop stash"
+        public static func popStash(_ count: Int) -> String { "Pop stash (\(count))" }
     }
 
     /// The first part of a failed action's notice, before git's own line.
@@ -175,6 +181,7 @@ public enum Strings {
         public static let pull = Hint(keys: ["⇧⌘P"], label: "pull")
         public static let fetch = Hint(keys: ["⌘R"], label: "fetch")
         public static let terminal = Hint(keys: ["⌘T"], label: "terminal")
+        public static let branch = Hint(keys: ["⌘B"], label: "branch")
         public static let addRepo = Hint(keys: ["⌘O"], label: "add repo")
         /// A repo whose status isn't read: missing, failed, needing approval.
         public static let repo = [terminal, Hint(keys: ["⇧⌘R"], label: "Finder"), addRepo]
@@ -229,6 +236,14 @@ public enum Strings {
         public static func conflicts(upstream: String, files: Int) -> String {
             let count = files == 1 ? "1 file" : "\(files) files"
             return "Merging \(upstream) would cause conflicts in \(count). Nothing was changed."
+        }
+    }
+
+    /// A pop that conflicted (§5.8).
+    public enum Stash {
+        public static func popConflicts(files: Int) -> String {
+            let count = files == 1 ? "1 file" : "\(files) files"
+            return "Popping the stash caused conflicts in \(count). The stash was kept."
         }
     }
 
@@ -316,16 +331,30 @@ public enum Strings {
     /// Fetching (§5.2): the line under the header's Fetch button, and the footer's pills.
     public enum Fetch {
         public static let notYet = "Not fetched yet"
-        public static let justNow = "Fetched just now"
-        public static func minutesAgo(_ minutes: Int) -> String { "Fetched \(minutes) min ago" }
-        public static func hoursAgo(_ hours: Int) -> String { "Fetched \(hours) h ago" }
-        public static func daysAgo(_ days: Int) -> String {
-            days == 1 ? "Fetched 1 day ago" : "Fetched \(days) days ago"
-        }
+        /// "Fetched 2 min ago", with `age` from `Age`.
+        public static func fetched(_ age: String) -> String { "Fetched \(age)" }
         public static func fetching(_ repos: Int) -> String {
             repos == 1 ? "Fetching 1 repo…" : "Fetching \(repos) repos…"
         }
         public static let offline = "Offline"
         public static let tryAgain = "Try Again"
+    }
+
+    /// How long ago something was: a commit, the last fetch.
+    public enum Age {
+        public static let justNow = "just now"
+        public static func minutes(_ minutes: Int) -> String { "\(minutes) min ago" }
+        public static func hours(_ hours: Int) -> String { "\(hours) h ago" }
+        public static func days(_ days: Int) -> String { days == 1 ? "1 day ago" : "\(days) days ago" }
+    }
+
+    /// Recent commits (§5.9) and the branch menu (§5.7).
+    public enum History {
+        public static let recentCommits = "Recent commits"
+        public static let notPushed = "not pushed"
+        public static let loadingBranches = "Loading branches…"
+        /// What VoiceOver says of the Recent commits row: the list is open or closed.
+        public static let shown = "shown"
+        public static let hidden = "hidden"
     }
 }

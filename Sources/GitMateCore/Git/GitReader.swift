@@ -112,6 +112,40 @@ struct GitReader: Sendable {
         return sizes
     }
 
+    /// The last commits (§5.9), newest first, marked pushed or not. With an upstream: in sync all
+    /// are pushed, and when ahead `rev-list @{upstream}..HEAD` names the unpushed ones. With none
+    /// (a new branch, a gone upstream, a detached HEAD): the unpushed ones are those on no remote.
+    /// `[]` on a branch with no commit yet, where nothing runs; nil when git failed.
+    @concurrent
+    func commits(_ repo: String, status: RepoStatus) async -> [Commit]? {
+        if case .unborn = status.head { return [] }
+        let log = await git(RepoConfig.backgroundOverrides + CommitLog.logArguments, in: repo)
+        guard log.succeeded else { return nil }
+        let upstream = status.upstream.flatMap { $0.gone ? nil : $0 }
+        var unpushed: Set<String> = []
+        let unpushedArguments: [String]? =
+            if let upstream { upstream.ahead > 0 ? CommitLog.unpushedArguments : nil } else {
+                CommitLog.onNoRemoteArguments
+            }
+        if let unpushedArguments {
+            let list = await git(RepoConfig.backgroundOverrides + unpushedArguments, in: repo)
+            guard list.succeeded else { return nil }
+            unpushed = Set(String(decoding: list.stdout, as: UTF8.self).split(separator: "\n").map(String.init))
+        }
+        return CommitLog.parse(log.stdout) { !unpushed.contains($0) }
+    }
+
+    /// The local branches (§5.7), in git's order: `refs/heads` without its prefix (`lstrip`, not
+    /// `short`, which turns a branch named like a tag into `heads/<name>`). A name that isn't
+    /// UTF-8 is left out: it can't be passed back to git as an argument. Nil when git failed.
+    @concurrent
+    func branches(_ repo: String) async -> [String]? {
+        let list = await git(
+            RepoConfig.backgroundOverrides + ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], in: repo)
+        guard list.succeeded else { return nil }
+        return list.stdout.split(separator: UInt8(ascii: "\n")).compactMap { String(bytes: $0, encoding: .utf8) }
+    }
+
     /// An automatic fetch (§5.2), with the background flags of §4.4: it writes only
     /// remote-tracking refs, and deletes nothing. A global `fetch.prune` with `fetch.pruneTags`
     /// would delete tags that exist only here and fetch the remote's tags despite `--no-tags`:

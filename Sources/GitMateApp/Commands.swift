@@ -15,6 +15,8 @@ final class Selection {
     var wantsFocus = false
     /// Why ⌘↩ did nothing, for the hint bar to show for a moment.
     private(set) var reason: Notice?
+    /// The Recent commits list is open. Kept for the window, not per repo; it starts closed.
+    var showsCommits = false
 
     func select(_ id: RepoID?, focus: Bool) {
         self.id = id
@@ -35,6 +37,8 @@ final class Commands {
     let selection: Selection
     /// The main window, for sheets.
     weak var window: NSWindow?
+    /// The selected repo's branch chip, for the branch menu to pop up under.
+    weak var branchChip: NSView?
 
     init(model: AppModel, selection: Selection) {
         self.model = model
@@ -68,6 +72,15 @@ final class Commands {
         case .push: item.push()
         case .none(let reason): selection.say(reason)
         }
+    }
+
+    /// The branch menu (the chip, ⌘B), under the chip; a beep when switching isn't offered.
+    func showBranchMenu(_ item: RepoItem) {
+        guard item.availability(.switchBranch) == .enabled, let chip = branchChip, chip.window != nil else {
+            NSSound.beep()
+            return
+        }
+        BranchMenu.show(for: item, under: chip)
     }
 
     /// Commits the ticked files. A failed commit keeps the message and shows the problem.

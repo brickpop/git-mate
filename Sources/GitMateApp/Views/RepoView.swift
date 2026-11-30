@@ -12,7 +12,7 @@ struct RepoView: View {
         // sidebar and the request doesn't fire later. A loading repo keeps it until it is read.
         let dropsFocus = commands.selection.wantsFocus && focusTarget(item) == .sidebar
         VStack(spacing: 0) {
-            RepoHeader(item: item)
+            RepoHeader(item: item, commands: commands)
             Hairline()
             VStack(alignment: .leading, spacing: HUDStyle.Content.gap) {
                 switch item.state {
@@ -113,6 +113,7 @@ private func pullIsPrimary(_ item: RepoItem, _ status: RepoStatus) -> Bool {
 /// when it last fetched below.
 private struct RepoHeader: View {
     let item: RepoItem
+    let commands: Commands
 
     var body: some View {
         HStack(alignment: .top, spacing: HUDStyle.Header.gap) {
@@ -132,7 +133,7 @@ private struct RepoHeader: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if case .ready(let status) = item.state {
                     HStack(spacing: HUDStyle.Header.gap) {
-                        BranchChip(name: RepoPresentation.branchName(status.head))
+                        BranchChip(item: item, name: RepoPresentation.branchName(status.head), commands: commands)
                         // A gone upstream has no counts to show (its warning line says why).
                         if let upstream = status.upstream, !upstream.gone {
                             Text("↑\(upstream.ahead) ↓\(upstream.behind)")
@@ -187,17 +188,40 @@ private struct FetchButton: View {
     }
 }
 
-/// The current branch, in HeadsUp's model chip style. Switching branches comes with step 4.
+/// The current branch, in HeadsUp's model chip style; it opens the branch menu (⌘B).
 private struct BranchChip: View {
+    let item: RepoItem
     let name: String
+    let commands: Commands
 
     var body: some View {
-        Label(name, systemImage: Symbols.branch)
+        let switching = item.availability(.switchBranch)
+        Button {
+            commands.showBranchMenu(item)
+        } label: {
+            HStack(spacing: HUDStyle.BranchChip.gap) {
+                Label(name, systemImage: Symbols.branch)
+                    .lineLimit(1)
+                if switching != .hidden {
+                    Image(systemName: Symbols.menuArrow)
+                        .font(.system(size: HUDStyle.BranchChip.arrowSize, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
             .font(.system(size: HUDStyle.bodySize, weight: .medium))
-            .lineLimit(1)
             .padding(.horizontal, HUDStyle.BranchChip.padding)
             .frame(height: HUDStyle.BranchChip.height)
             .background(HUDStyle.Colors.raise, in: RoundedRectangle(cornerRadius: HUDStyle.BranchChip.cornerRadius))
+            .contentShape(RoundedRectangle(cornerRadius: HUDStyle.BranchChip.cornerRadius))
+        }
+        .buttonStyle(.plain)
+        .disabled(switching != .enabled)
+        .help(switching.reason ?? Strings.Menu.switchBranch)
+        .accessibilityLabel(name)
+        .accessibilityHint(Strings.Menu.switchBranch)
+        .background(MenuAnchor { commands.branchChip = $0 })
+        // The list is read ahead, in the background, so it is there when the menu opens.
+        .task(id: name) { item.loadBranches(now: false) }
     }
 }
 
@@ -260,6 +284,7 @@ private struct ReadyView: View {
                 .frame(maxWidth: .infinity)
             ActionRow(item: item, status: status, commands: commands)
             Spacer()
+            RecentCommits(item: item, selection: commands.selection)
         } else {
             ChangesList(item: item, changes: status.changes)
             // A merge in progress or a conflict hides commit, and with it the message.
@@ -272,13 +297,14 @@ private struct ReadyView: View {
                 .background(HUDStyle.Colors.raise, in: RoundedRectangle(cornerRadius: HUDStyle.Message.cornerRadius))
             }
             ActionRow(item: item, status: status, commands: commands)
+            RecentCommits(item: item, selection: commands.selection)
         }
     }
 }
 
-/// Push and Commit, on the right, as `availability(_:)` says: hidden, greyed out with the reason
-/// as a tooltip, or enabled. ⌘↩'s action is the primary one: Commit while there are changes,
-/// else Push when ⌘↩ pushes.
+/// Stash and Pop stash on the left, Push and Commit on the right, as `availability(_:)` says:
+/// hidden, greyed out with the reason as a tooltip, or enabled. ⌘↩'s action is the primary one:
+/// Commit while there are changes, else Push when ⌘↩ pushes.
 private struct ActionRow: View {
     let item: RepoItem
     let status: RepoStatus
@@ -287,8 +313,19 @@ private struct ActionRow: View {
     var body: some View {
         let push = item.availability(.push)
         let commit = item.availability(.commit)
-        if push != .hidden || commit != .hidden {
+        let stash = item.availability(.stash)
+        let pop = item.availability(.pop)
+        if [push, commit, stash, pop].contains(where: { $0 != .hidden }) {
             HStack(spacing: HUDStyle.CardButton.spacing) {
+                if stash != .hidden {
+                    ActionButton(title: Strings.Actions.stash, availability: stash, isPrimary: false) { item.stash() }
+                }
+                if pop != .hidden {
+                    ActionButton(
+                        title: RepoPresentation.popTitle(stashCount: status.stashCount), availability: pop,
+                        isPrimary: false
+                    ) { item.pop() }
+                }
                 Spacer()
                 if push != .hidden {
                     // Primary only when ⌘↩ pushes: a greyed "Pull first" is not.
@@ -308,6 +345,94 @@ private struct ActionRow: View {
                 }
             }
         }
+    }
+}
+
+/// Recent commits (§5.9), at the bottom of the view: closed, one line with the last commit; open,
+/// the last 10, ↑ marking those not pushed. Open or closed is kept for the window. "No commits
+/// yet" on a branch with none; nothing until the list is first read.
+private struct RecentCommits: View {
+    let item: RepoItem
+    let selection: Selection
+
+    var body: some View {
+        if let commits = item.commits {
+            // Redrawn each minute, so the ages move on by themselves.
+            TimelineView(.everyMinute) { context in
+                VStack(alignment: .leading, spacing: HUDStyle.Commits.gap) {
+                    Button {
+                        selection.showsCommits.toggle()
+                    } label: {
+                        HStack(spacing: HUDStyle.Commits.gap) {
+                            Image(
+                                systemName: selection.showsCommits ? Symbols.disclosureOpen : Symbols.disclosureClosed
+                            )
+                            .font(.system(size: HUDStyle.Commits.chevronSize, weight: .semibold))
+                            .frame(width: HUDStyle.Commits.chevronSize)
+                            Text(Strings.History.recentCommits)
+                                .font(.system(size: HUDStyle.secondarySize, weight: .semibold))
+                            if !selection.showsCommits {
+                                if let last = commits.first {
+                                    CommitRow(commit: last, now: context.date)
+                                } else {
+                                    Text(Strings.RepoView.noCommitsYet)
+                                }
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(selection.showsCommits ? Strings.History.shown : Strings.History.hidden)
+                    if selection.showsCommits {
+                        if commits.isEmpty {
+                            Text(Strings.RepoView.noCommitsYet)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, HUDStyle.Commits.indent)
+                        } else {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(commits, id: \.self) { commit in
+                                    CommitRow(commit: commit, now: context.date)
+                                        .frame(height: HUDStyle.Files.rowHeight)
+                                }
+                            }
+                            .padding(.leading, HUDStyle.Commits.indent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One commit: ↑ when it isn't pushed, its short hash (selectable), subject (already made
+/// `Visible` by the core) and age.
+private struct CommitRow: View {
+    let commit: Commit
+    let now: Date
+
+    var body: some View {
+        let age = RepoPresentation.age(of: commit.date, now: now)
+        HStack(spacing: HUDStyle.Commits.gap) {
+            Text(commit.isPushed ? "" : "↑")
+                .frame(width: HUDStyle.Commits.arrowWidth)
+                .foregroundStyle(.secondary)
+            Text(commit.shortHash)
+                .font(.system(size: HUDStyle.secondarySize, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Text(commit.subject)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: HUDStyle.Commits.gap)
+            Text(age)
+                .font(.system(size: HUDStyle.secondarySize))
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            [commit.shortHash, commit.subject, age, commit.isPushed ? nil : Strings.History.notPushed]
+                .compactMap { $0 }.joined(separator: ", "))
     }
 }
 
