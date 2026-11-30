@@ -2,18 +2,16 @@ import AppKit
 import GitMateCore
 import SwiftUI
 
-/// The multi-line commit message (layout §(b)). While the message is GitMate's default, focus
-/// entering the field selects it all, so typing replaces it; once the user edits it, it is
-/// theirs and focus puts the caret at the end. It is an AppKit text view: SwiftUI's editor can't
-/// set the selection on macOS 14.
+/// The multi-line commit message, full width above the form footer (repo view v2). Whenever focus
+/// enters it (↩ from the sidebar, Tab, a click) while the text is GitMate's default, it selects it
+/// all, so typing replaces it; once the text is the user's own, it behaves as any Mac text field.
+/// Esc sends focus back to the sidebar and keeps the text. It is an AppKit text view: SwiftUI's
+/// editor can't set the selection on macOS 14.
 struct MessageField: NSViewRepresentable {
     let item: RepoItem
-    /// The window asked for focus here (a click in the sidebar, ⌘1–⌘9, ↩, an add).
-    let wantsFocus: Bool
-    /// Called once the field has taken focus.
-    let tookFocus: @MainActor () -> Void
+    let selection: Selection
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(selection: selection) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = MessageTextView()
@@ -32,6 +30,9 @@ struct MessageField: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.setAccessibilityLabel(Strings.RepoView.messageLabel)
+        let coordinator = context.coordinator
+        textView.focusChanged = { coordinator.focusChanged($0) }
+        textView.escape = { coordinator.selection.focusRequest = .sidebar }
 
         let scrollView = NSScrollView()
         textView.frame = NSRect(origin: .zero, size: scrollView.contentSize)
@@ -56,17 +57,41 @@ struct MessageField: NSViewRepresentable {
             // Undo steps recorded for the old text would point past the new one. The field is
             // the window's only text that can be undone.
             textView.undoManager?.removeAllActions()
-            if textView.window?.firstResponder === textView { textView.placeFocus() }
+            if textView.window?.firstResponder === textView && item.draft.isDefault { textView.selectAll(nil) }
             textView.needsDisplay = true
         }
-        textView.focusRequest = wantsFocus ? tookFocus : nil
+        textView.wantsFocus = selection.focusRequest == .message
         // After this update, once the view is in the window.
         Task { @MainActor in textView.takeRequestedFocus() }
     }
 
+    /// The field goes away (the last commit is done, the changes went away, Recent commits opened)
+    /// while it has focus: focus goes back to the sidebar, its one home. Recent commits takes it
+    /// itself.
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        guard coordinator.hasFocus else { return }
+        // After this update: the window's state isn't changed while SwiftUI updates the views.
+        Task { @MainActor in
+            coordinator.focusChanged(false)
+            if !coordinator.selection.showsCommits { coordinator.selection.focusRequest = .sidebar }
+        }
+    }
+
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
+        let selection: Selection
         var item: RepoItem?
+        private(set) var hasFocus = false
+
+        init(selection: Selection) {
+            self.selection = selection
+        }
+
+        func focusChanged(_ focused: Bool) {
+            hasFocus = focused
+            selection.messageHasFocus = focused
+            if focused && selection.focusRequest == .message { selection.focusRequest = nil }
+        }
 
         /// The user typed, pasted or deleted: the message is now theirs.
         func textDidChange(_ notification: Notification) {
@@ -82,24 +107,18 @@ final class MessageTextView: NSTextView {
     var isDefault: @MainActor () -> Bool = { false }
     /// Shown while the field is empty.
     var placeholder: String?
-    /// Set while the window asks for focus here; called once focus is taken.
-    var focusRequest: (@MainActor () -> Void)?
+    /// The window asks for focus here (↩ in the sidebar, Recent commits closing).
+    var wantsFocus = false
+    /// Told when focus comes in or goes out, for the hint bar.
+    var focusChanged: @MainActor (Bool) -> Void = { _ in }
+    /// Esc: back to the sidebar.
+    var escape: @MainActor () -> Void = {}
 
-    /// Takes focus if the window asked for it and the field is in a window.
+    /// Takes focus if the window asks for it and the field is in a window.
     func takeRequestedFocus() {
-        guard let focusRequest, let window else { return }
-        self.focusRequest = nil
+        guard wantsFocus, let window else { return }
+        wantsFocus = false
         if window.firstResponder !== self { window.makeFirstResponder(self) }
-        focusRequest()
-    }
-
-    /// The whole default message selected, or the caret after the user's own.
-    func placeFocus() {
-        if isDefault() {
-            selectAll(nil)
-        } else {
-            setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
-        }
     }
 
     override func viewDidMoveToWindow() {
@@ -107,15 +126,25 @@ final class MessageTextView: NSTextView {
         takeRequestedFocus()
     }
 
-    /// Focus from the keyboard or the app (Tab, ⌘1–⌘9).
+    /// Focus came in (↩, Tab, ⇧Tab, a click): a default message is selected whole; the user's own
+    /// keeps its selection, as in any text field.
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { placeFocus() }
+        if became {
+            if isDefault() { selectAll(nil) }
+            focusChanged(true)
+        }
         return became
     }
 
-    /// A click that brings focus in selects a default message whole, as Tab does; a click in a
-    /// field that already has focus places the caret as usual.
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { focusChanged(false) }
+        return resigned
+    }
+
+    /// A click that brings focus in selects a default message whole; in the user's own text, or a
+    /// field that already has focus, it places the caret as usual.
     override func mouseDown(with event: NSEvent) {
         let hadFocus = window?.firstResponder === self
         super.mouseDown(with: event)
@@ -131,8 +160,10 @@ final class MessageTextView: NSTextView {
         window?.selectPreviousKeyView(sender)
     }
 
-    /// Esc never clears or changes the message.
-    override func cancelOperation(_ sender: Any?) {}
+    /// Esc sends focus back to the sidebar. It never clears or changes the message.
+    override func cancelOperation(_ sender: Any?) {
+        escape()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

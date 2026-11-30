@@ -40,6 +40,8 @@ public enum Strings {
         public static let fetch = "Fetch"
         public static let fetchAll = "Fetch All"
         public static let switchBranch = "Switch Branch…"
+        public static let showRecentCommits = "Show Recent Commits"
+        public static let hideRecentCommits = "Hide Recent Commits"
         public static let popStash = "Pop Stash"
         public static func popStash(_ count: Int) -> String { "Pop Stash (\(count))" }
         public static let openInTerminal = "Open in Terminal"
@@ -57,6 +59,8 @@ public enum Strings {
         public static let folderMissing = "folder missing"
         public static let needsApproval = "needs approval"
         public static let fetchFailed = "fetch failed"
+        /// VoiceOver's hint on a repo with changes to commit.
+        public static let returnHint = "Press Return to write a commit message"
         /// After the branch, for a branch with no upstream: "main · not pushed yet".
         public static let notPushedSuffix = " · not pushed yet"
         public static let notPushed = "not pushed yet"
@@ -69,19 +73,21 @@ public enum Strings {
     public enum RepoView {
         public static func detached(_ shortHash: String) -> String { "No branch (\(shortHash))" }
         public static func changesTitle(_ count: Int) -> String { "Changes · \(count)" }
-        public static let noChanges = "No changes."
         public static let noCommitsYet = "No commits yet."
-        public static let noLocalChanges = "No changes on this Mac."
-        public static let notOnOrigin = "No changes. This branch is not on origin yet."
         public static let allPushed = "Everything is committed and pushed."
-        public static func notPushedYet(_ count: Int) -> String {
-            count == 1 ? "No changes. 1 commit not pushed yet." : "No changes. \(count) commits not pushed yet."
+        public static let notFetchedYet = "This repo hasn't been fetched yet."
+        public static func notPushed(_ count: Int) -> String {
+            count == 1 ? "1 commit not pushed yet." : "\(count) commits not pushed yet."
         }
+        public static func notOnOrigin(_ branch: String) -> String { "\(branch) is not on origin yet." }
         public static func behind(_ count: Int, upstream: String) -> String {
             count == 1 ? "1 new commit on \(upstream)." : "\(count) new commits on \(upstream)."
         }
         public static func diverged(branch: String, upstream: String, ahead: Int, behind: Int) -> String {
-            "\(branch) and \(upstream) have diverged (\(ahead) ↑, \(behind) ↓)."
+            "\(branch) and \(upstream) have diverged: \(ahead) to push, \(behind) to pull."
+        }
+        public static func divergedCommitFirst(branch: String, upstream: String) -> String {
+            "\(branch) and \(upstream) have diverged. Commit or stash your changes, then merge."
         }
         public static let pullBeforeCommit = "Pull before you commit to avoid diverging."
         public static let selectAll = "Select all"
@@ -90,7 +96,7 @@ public enum Strings {
         public static let messagePlaceholder = "Select files to commit"
         public static let missing = "Can't find this folder."
         public static let needsApproval =
-            "This repo's settings can run commands: GitMate won't check it in the background until you allow them."
+            "This repo's settings can run commands. GitMate won't check it in the background until you allow them."
         /// What VoiceOver reads for a changed file's status letter.
         public static func kindName(_ kind: ChangeKind) -> String {
             switch kind {
@@ -108,14 +114,14 @@ public enum Strings {
 
     /// Buttons of the repo view and its notices.
     public enum Actions {
-        public static let showDetails = "Show Details"
-        public static let hideDetails = "Hide Details"
         public static let locate = "Locate…"
         public static let allow = "Allow"
         public static let addRepo = "Add Repo…"
         public static let add = "Add"
         public static let remove = "Remove"
         public static let cancel = "Cancel"
+        /// Opens a problem's whole output.
+        public static let details = "Details"
         public static let commit = "Commit"
         public static func commit(_ files: Int) -> String { files == 1 ? "Commit 1 file" : "Commit \(files) files" }
         public static func commit(_ selected: Int, of total: Int) -> String { "Commit \(selected) of \(total) files" }
@@ -172,19 +178,43 @@ public enum Strings {
         public static let removeText = "The folder and its files stay where they are."
     }
 
-    /// The hint bar. Each later step adds the keys of the actions it brings.
+    /// The keycaps of GitMate's shortcuts, as buttons, links and hints show them.
+    public enum Keys {
+        public static let commandReturn = "⌘↩"
+        public static let push = "⌘P"
+        public static let pull = "⇧⌘P"
+        public static let fetch = "⌘R"
+        public static let branch = "⌘B"
+        public static let terminal = "⌘T"
+        public static let finder = "⇧⌘R"
+        public static let addRepo = "⌘O"
+        public static let copy = "⌘C"
+        public static let `return` = "↩"
+        public static let escape = "esc"
+        public static let backTab = "⇧⇥"
+        public static let upDown = "↑↓"
+    }
+
+    /// The hint bar: keycaps from `Keys`, and what they do.
     public enum Hints {
-        /// ⌘↩'s keycap, in the hints and on the primary button.
-        public static let commandReturnKey = "⌘↩"
-        public static let commit = Hint(keys: [commandReturnKey], label: "commit")
-        public static let push = Hint(keys: [commandReturnKey], label: "push")
-        public static let pull = Hint(keys: ["⇧⌘P"], label: "pull")
-        public static let fetch = Hint(keys: ["⌘R"], label: "fetch")
-        public static let terminal = Hint(keys: ["⌘T"], label: "terminal")
-        public static let branch = Hint(keys: ["⌘B"], label: "branch")
-        public static let addRepo = Hint(keys: ["⌘O"], label: "add repo")
+        public static let commit = Hint(keys: [Keys.commandReturn], label: "commit")
+        public static let push = Hint(keys: [Keys.commandReturn], label: "push")
+        public static let pull = Hint(keys: [Keys.pull], label: "pull")
+        public static let fetch = Hint(keys: [Keys.fetch], label: "fetch")
+        public static let terminal = Hint(keys: [Keys.terminal], label: "terminal")
+        public static let branch = Hint(keys: [Keys.branch], label: "branch")
+        /// ↩ in the sidebar moves focus to the message field.
+        public static let message = Hint(keys: [Keys.return], label: "message")
+        public static let messageField = [
+            commit, Hint(keys: [Keys.escape], label: "back"), Hint(keys: [Keys.backTab], label: "files"),
+        ]
+        public static let commitsPanel = [
+            Hint(keys: [Keys.escape], label: "back"), Hint(keys: [Keys.upDown], label: "choose"),
+            Hint(keys: [Keys.copy], label: "copy hash"),
+        ]
+        public static let addRepo = Hint(keys: [Keys.addRepo], label: "add repo")
         /// A repo whose status isn't read: missing, failed, needing approval.
-        public static let repo = [terminal, Hint(keys: ["⇧⌘R"], label: "Finder"), addRepo]
+        public static let repo = [terminal, Hint(keys: [Keys.finder], label: "Finder"), addRepo]
         public static let welcome = [addRepo]
     }
 
@@ -196,7 +226,7 @@ public enum Strings {
         public static let mergeFirst = "Merge first"
         public static let commitOrStashToMerge = "Commit or stash your changes to merge"
         public static let nothingToCommitOrPush = "Nothing to commit or push."
-        public static let nothingToCommitPullWith = "Nothing to commit or push. Pull with ⇧⌘P."
+        public static let nothingToCommitPullWith = "Nothing to commit or push. Pull with \(Keys.pull)."
     }
 
     /// The default commit message (§5.10, CEO).
@@ -337,7 +367,12 @@ public enum Strings {
             repos == 1 ? "Fetching 1 repo…" : "Fetching \(repos) repos…"
         }
         public static let offline = "Offline"
-        public static let tryAgain = "Try Again"
+        /// The info bar after a failed fetch, before its Details link.
+        public static let failed = "Couldn't fetch"
+        /// The sync control's tooltip.
+        public static let help = "Fetch (\(Keys.fetch))"
+        public static let notPushedHelp = "Not pushed yet · \(help)"
+        public static let goneHelp = "Remote branch gone · \(help)"
     }
 
     /// How long ago something was: a commit, the last fetch.
@@ -353,8 +388,13 @@ public enum Strings {
         public static let recentCommits = "Recent commits"
         public static let notPushed = "not pushed"
         public static let loadingBranches = "Loading branches…"
-        /// What VoiceOver says of the Recent commits row: the list is open or closed.
-        public static let shown = "shown"
-        public static let hidden = "hidden"
+        /// What VoiceOver says of the Recent commits header: the list is open or closed.
+        public static let expanded = "expanded"
+        public static let collapsed = "collapsed"
+        public static func notPushedCount(_ count: Int) -> String { "\(count) not pushed" }
+        public static let copyHash = "Copy Hash"
+        public static let copyMessage = "Copy Message"
+        /// Why Commit, Stash and Merge are greyed out while the list covers the body.
+        public static let closeFirst = "Close recent commits first"
     }
 }

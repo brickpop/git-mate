@@ -14,9 +14,9 @@ struct Hairline: View {
 
 extension View {
     /// Has VoiceOver announce `text` when this view appears, and again whenever the text changes
-    /// while it shows.
-    func announcing(_ text: String) -> some View {
-        onAppear { AccessibilityNotification.Announcement(text).post() }
-            .onChange(of: text) { _, new in AccessibilityNotification.Announcement(new).post() }
+    /// while it shows; nothing when it is nil.
+    func announcing(_ text: String?) -> some View {
+        onAppear { if let text { AccessibilityNotification.Announcement(text).post() } }
+            .onChange(of: text) { _, new in if let new { AccessibilityNotification.Announcement(new).post() } }
     }
 }

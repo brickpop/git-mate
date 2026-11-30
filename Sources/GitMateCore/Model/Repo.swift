@@ -135,6 +135,8 @@ public enum CommandReturn: Equatable, Sendable {
 
 /// One of a repo's recent commits (§5.9). `author` and `subject` are made `Visible`.
 public struct Commit: Hashable, Sendable {
+    /// The full hash, for Copy Hash.
+    public let hash: String
     public let shortHash: String
     public let author: String
     public let date: Date
@@ -142,7 +144,8 @@ public struct Commit: Hashable, Sendable {
     /// On the upstream already; false for the unpushed ones (↑).
     public let isPushed: Bool
 
-    public init(shortHash: String, author: String, date: Date, subject: String, isPushed: Bool) {
+    public init(hash: String, shortHash: String, author: String, date: Date, subject: String, isPushed: Bool) {
+        self.hash = hash
         self.shortHash = shortHash
         self.author = author
         self.date = date

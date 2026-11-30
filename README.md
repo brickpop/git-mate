@@ -16,8 +16,8 @@
   <img src="https://img.shields.io/badge/Swift-6.4-F05138?logo=swift&logoColor=white" alt="Swift 6.4">
 </p>
 
-GitMate shows every repo's state at a glance and turns "commit and push" into typing a message
-and pressing **⌘↩** twice. It runs your own `git`, so your config, hooks, SSH agent, credentials
+GitMate shows every repo's state at a glance and turns "commit and push" into pressing **⌘↩**
+twice, with the default message or your own. It runs your own `git`, so your config, hooks, SSH agent, credentials
 and signing keys keep working.
 
 <p align="center">
@@ -30,8 +30,9 @@ and signing keys keep working.
   Each repo shows its branch, ahead and behind, and whether it needs you; the Dock badge counts
   the ones that do.
 - **Commit in one keystroke.** Select a repo and the changed files are listed, all ticked, with a
-  message already written and selected: type over it, or keep it, and press **⌘↩**. Untick what
-  you don't want. Files that look like secrets (`.env`, keys) start unticked.
+  message already written: press **⌘↩** right from the repo list. To write your own, press **↩**
+  and type over it (**Esc** takes you back). Untick what you don't want. Files that look like
+  secrets (`.env`, keys) start unticked.
 - **Push with the same keystroke.** With nothing left to commit, **⌘↩** pushes, and publishes a
   new branch to `origin`.
 - **Fetch, pull and merge.** GitMate fetches on its own every few minutes, once you have fetched a
@@ -39,7 +40,7 @@ and signing keys keep working.
   have diverged, Merge, or Open in Terminal. A merge that would conflict is undone, so a repo is
   never left half-merged.
 - **Branches, stash, recent commits.** Switch branch with **⌘B**, stash and pop your changes, and
-  see the last commits, with ↑ on the ones not pushed yet.
+  see the last commits (**⌘Y**), with ↑ on the ones not pushed yet; **⌘C** copies a hash.
 
 GitMate never shows a diff and never rewrites history: for anything more, Open in Terminal is one
 click away.

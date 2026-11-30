@@ -215,6 +215,7 @@ import Testing
         #expect(ahead.commits?.map(\.subject) == ["Add sidebar", "Repo status model", "First window"])
         #expect(ahead.commits?.map(\.isPushed) == [false, false, true])
         #expect(ahead.commits?.first?.shortHash == "a1b2c3d")
+        #expect(ahead.commits?.first?.hash == "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")
         let (_, clean, _) = try await selected(.clean)
         #expect(clean.commits?.map(\.isPushed) == [true, true, true])
         let (_, noUpstream, _) = try await selected(.noUpstream)

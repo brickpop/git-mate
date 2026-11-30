@@ -1,195 +1,130 @@
+import AppKit
 import GitMateCore
 import SwiftUI
 
-/// The selected repo, right of the sidebar: its header, then what its state calls for.
-/// Every button shows exactly what the core's `availability(_:)` returns.
+/// The selected repo, right of the sidebar (repo view v2): the info bar, the Recent commits panel,
+/// then the body. The body is empty while the repo loads, a simple block when there is nothing to
+/// commit, or a form when there is (`RepoPresentation.body`). Every control shows what the core's
+/// `availability(_:)` returns. The repo's name is in the window title only. Nothing here takes
+/// focus by itself: selecting a repo leaves it in the sidebar.
 struct RepoView: View {
     let item: RepoItem
     let commands: Commands
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        // A focus request for a view with nothing to take it is dropped, so focus stays in the
-        // sidebar and the request doesn't fire later. A loading repo keeps it until it is read.
-        let dropsFocus = commands.selection.wantsFocus && focusTarget(item) == .sidebar
-        VStack(spacing: 0) {
-            RepoHeader(item: item, commands: commands)
-            Hairline()
-            VStack(alignment: .leading, spacing: HUDStyle.Content.gap) {
-                switch item.state {
-                case .loading:
-                    Spacer()
-                case .missing:
-                    NoticeBar(tone: .error, text: Strings.RepoView.missing) {
-                        Button(Strings.Menu.removeRepo) { commands.remove(item) }
-                            .buttonStyle(.hud(.secondary))
-                        Button(Strings.Actions.locate) { commands.locate(item) }
-                            .buttonStyle(.hud(.primary))
-                            .takesRequestedFocus(commands.selection)
+        let showsCommits = commands.selection.showsCommits
+        let content = RepoPresentation.body(
+            state: item.state, problem: item.problem, fetchedByUser: item.fetchedByUser,
+            availability: { item.availability($0) })
+        VStack(alignment: .leading, spacing: HUDStyle.Content.gap) {
+            InfoBar(item: item, commands: commands)
+            CommitsPanel(item: item, commands: commands)
+            // The open panel covers the body: nothing that changes the repo stays on screen.
+            if !showsCommits {
+                Group {
+                    switch content {
+                    case .empty:
+                        Spacer()
+                    case .simple(let block):
+                        SimpleBody(item: item, block: block, commands: commands)
+                    case .form(let status, let footerLinks):
+                        FormBody(item: item, statusLine: status, footerLinks: footerLinks, commands: commands)
                     }
-                    Spacer()
-                case .needsApproval(let keys):
-                    ApprovalView(item: item, keys: keys, commands: commands)
-                case .failed(let problem):
-                    ProblemNotice(text: problem.summary, details: problem.details)
-                    Spacer()
-                case .ready(let status):
-                    ReadyView(item: item, status: status, commands: commands)
                 }
+                .transition(.opacity)
             }
-            .padding(HUDStyle.Content.padding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .onChange(of: dropsFocus, initial: true) {
-            if dropsFocus { commands.selection.wantsFocus = false }
-        }
+        .padding(HUDStyle.Content.padding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // The form and the simple block fade into each other; the panel grows and shrinks.
+        .animation(reduceMotion ? nil : HUDStyle.Motion.standard, value: Mode(content))
+        .animation(reduceMotion ? nil : HUDStyle.Motion.standard, value: showsCommits)
     }
-}
 
-/// What takes focus when a repo is selected by a click, ⌘1–⌘9, ↩ or an add (layout › Keyboard).
-private enum FocusTarget {
-    /// The message field: there are changes and commit is offered.
-    case message
-    /// The view's primary button: Push (when ⌘↩ pushes), Pull with nothing to commit, or
-    /// Locate…. Merge and Allow are never focused for the user, so a stray Space can't press them.
-    case primaryButton
-    /// Nothing in the view: focus stays in the sidebar.
-    case sidebar
-}
+    /// Which of the body's shapes shows, for the animation.
+    private enum Mode {
+        case empty, simple, form
 
-/// The repo's focus target; nil while it is loading, as it isn't known yet.
-@MainActor
-private func focusTarget(_ item: RepoItem) -> FocusTarget? {
-    switch item.state {
-    case .loading: nil
-    case .missing: .primaryButton
-    // Allow trusts settings that can run commands: it is never focused for the user, so a stray
-    // Space can't press it.
-    case .needsApproval, .failed: .sidebar
-    case .ready(let status):
-        if !status.changes.isEmpty && item.availability(.commit) != .hidden {
-            .message
-        } else if item.commandReturn == .push || pullIsPrimary(item, status) {
-            .primaryButton
-        } else {
-            .sidebar
-        }
-    }
-}
-
-extension View {
-    /// Takes focus when the window asks for it (`Selection.wantsFocus`), then clears the request.
-    /// A button takes focus only with keyboard navigation on in System Settings; otherwise focus
-    /// stays where it is, in the sidebar.
-    fileprivate func takesRequestedFocus(_ selection: Selection, if isOn: Bool = true) -> some View {
-        modifier(RequestedFocus(selection: selection, isOn: isOn))
-    }
-}
-
-private struct RequestedFocus: ViewModifier {
-    let selection: Selection
-    let isOn: Bool
-
-    @FocusState private var isFocused: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .focused($isFocused)
-            .onChange(of: isOn && selection.wantsFocus, initial: true) { _, wanted in
-                guard wanted else { return }
-                isFocused = true
-                selection.wantsFocus = false
+        init(_ body: RepoPresentation.Body) {
+            switch body {
+            case .empty: self = .empty
+            case .simple: self = .simple
+            case .form: self = .form
             }
+        }
     }
 }
 
-/// Pull is the view's primary button when it is offered and there is nothing to commit (layout
-/// §(c)); with changes, Commit is.
-@MainActor
-private func pullIsPrimary(_ item: RepoItem, _ status: RepoStatus) -> Bool {
-    status.changes.isEmpty && item.availability(.pull) == .enabled
-}
+// MARK: Info bar
 
-/// The repo's name and folder on the left; its branch, ahead/behind and Fetch on the right, with
-/// when it last fetched below.
-private struct RepoHeader: View {
+/// The folder and the fetch time on the left; on the right, one column with the branch selector
+/// and the sync control below it, as wide as each other (160–260 pt).
+private struct InfoBar: View {
     let item: RepoItem
     let commands: Commands
 
     var body: some View {
-        HStack(alignment: .top, spacing: HUDStyle.Header.gap) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(.system(size: HUDStyle.Header.titleSize, weight: .semibold))
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .top, spacing: HUDStyle.Info.gap) {
+            VStack(alignment: .leading, spacing: HUDStyle.Info.lineGap) {
                 Text(RepoPresentation.folderPath(item.id.path, home: NSHomeDirectory()))
                     .font(.system(size: HUDStyle.secondarySize, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .frame(height: HUDStyle.Info.controlHeight)
+                FetchLine(item: item)
+                    .frame(height: HUDStyle.Info.controlHeight)
             }
-            Spacer(minLength: HUDStyle.Header.gap)
-            VStack(alignment: .trailing, spacing: 2) {
-                if case .ready(let status) = item.state {
-                    HStack(spacing: HUDStyle.Header.gap) {
-                        BranchChip(item: item, name: RepoPresentation.branchName(status.head), commands: commands)
-                        // A gone upstream has no counts to show (its warning line says why).
-                        if let upstream = status.upstream, !upstream.gone {
-                            Text("↑\(upstream.ahead) ↓\(upstream.behind)")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(
-                                    "\(Strings.Sidebar.toPush(upstream.ahead)), \(Strings.Sidebar.toPull(upstream.behind))"
-                                )
-                        }
-                        FetchButton(item: item)
-                    }
-                    // Redrawn each minute, so "2 min ago" moves on by itself.
-                    TimelineView(.everyMinute) { context in
-                        if let line = RepoPresentation.fetchedLine(
-                            lastFetch: item.lastFetch, fetchedByUser: item.fetchedByUser, now: context.date)
-                        {
-                            Text(line)
-                                .font(.system(size: HUDStyle.secondarySize))
-                                .foregroundStyle(.secondary)
-                        }
+            Spacer(minLength: HUDStyle.Info.gap)
+            if case .ready(let status) = item.state {
+                VStack(spacing: HUDStyle.Info.lineGap) {
+                    BranchSelector(item: item, name: RepoPresentation.branchName(status.head), commands: commands)
+                    SyncControl(item: item, status: status)
+                }
+                .frame(minWidth: HUDStyle.Info.columnMinWidth, maxWidth: HUDStyle.Info.columnMaxWidth)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+/// Under the path: "Fetched 2 min ago", "Fetching…" while it runs, or "Couldn't fetch · Details"
+/// after a failed fetch.
+private struct FetchLine: View {
+    let item: RepoItem
+
+    var body: some View {
+        Group {
+            if item.activity == .fetch {
+                Text(Strings.Activity.running(.fetch))
+            } else if let problem = item.problem, problem.action == .fetch {
+                HStack(spacing: HUDStyle.Info.dotGap) {
+                    Text(Strings.Fetch.failed).foregroundStyle(HUDStyle.Colors.alertText)
+                    Text("·")
+                    DetailsLink(details: problem.details)
+                }
+            } else {
+                // Redrawn each minute, so "2 min ago" moves on by itself.
+                TimelineView(.everyMinute) { context in
+                    if let line = RepoPresentation.fetchedLine(
+                        lastFetch: item.lastFetch, fetchedByUser: item.fetchedByUser, now: context.date)
+                    {
+                        Text(line)
                     }
                 }
             }
         }
-        .padding(HUDStyle.Header.padding)
+        .font(.system(size: HUDStyle.secondarySize))
+        .foregroundStyle(.secondary)
     }
 }
 
-/// Fetch this repo (⌘R), as an icon button; a small spinner while it fetches.
-private struct FetchButton: View {
-    let item: RepoItem
-
-    var body: some View {
-        if item.activity == .fetch {
-            ProgressView()
-                .controlSize(.small)
-                .frame(width: HUDStyle.Header.iconButton, height: HUDStyle.Header.iconButton)
-                .accessibilityLabel(Strings.Activity.running(.fetch))
-        } else {
-            let fetch = item.availability(.fetch)
-            Button {
-                item.fetch()
-            } label: {
-                Image(systemName: Symbols.fetch)
-                    .frame(width: HUDStyle.Header.iconButton, height: HUDStyle.Header.iconButton)
-            }
-            .buttonStyle(.borderless)
-            .disabled(fetch != .enabled)
-            .help(fetch.reason ?? Strings.Menu.fetch)
-            .accessibilityLabel(Strings.Menu.fetch)
-        }
-    }
-}
-
-/// The current branch, in HeadsUp's model chip style; it opens the branch menu (⌘B).
-private struct BranchChip: View {
+/// The current branch, full width, its name truncated in the middle; it opens the branch menu
+/// (⌘B).
+private struct BranchSelector: View {
     let item: RepoItem
     let name: String
     let commands: Commands
@@ -199,250 +134,193 @@ private struct BranchChip: View {
         Button {
             commands.showBranchMenu(item)
         } label: {
-            HStack(spacing: HUDStyle.BranchChip.gap) {
-                Label(name, systemImage: Symbols.branch)
+            HStack(spacing: HUDStyle.Info.iconGap) {
+                Image(systemName: Symbols.branch)
+                    .foregroundStyle(.secondary)
+                Text(name)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
                 if switching != .hidden {
                     Image(systemName: Symbols.menuArrow)
-                        .font(.system(size: HUDStyle.BranchChip.arrowSize, weight: .semibold))
+                        .font(.system(size: HUDStyle.Info.arrowSize, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
             }
             .font(.system(size: HUDStyle.bodySize, weight: .medium))
-            .padding(.horizontal, HUDStyle.BranchChip.padding)
-            .frame(height: HUDStyle.BranchChip.height)
-            .background(HUDStyle.Colors.raise, in: RoundedRectangle(cornerRadius: HUDStyle.BranchChip.cornerRadius))
-            .contentShape(RoundedRectangle(cornerRadius: HUDStyle.BranchChip.cornerRadius))
+            .outlineBox()
         }
         .buttonStyle(.plain)
         .disabled(switching != .enabled)
         .help(switching.reason ?? Strings.Menu.switchBranch)
         .accessibilityLabel(name)
         .accessibilityHint(Strings.Menu.switchBranch)
-        .background(MenuAnchor { commands.branchChip = $0 })
+        .background(MenuAnchor { commands.branchSelector = $0 })
         // The list is read ahead, in the background, so it is there when the menu opens.
         .task(id: name) { item.loadBranches(now: false) }
     }
 }
 
-/// A repo whose status was read: notices, the warning line, then the changed files with the
-/// message and the action row, or a line saying there are none.
-private struct ReadyView: View {
+/// Ahead and behind on the left, ⟳ on the right: one button that fetches (⌘R). A spinner while it
+/// fetches (and greyed out), a red ⓧ after a failed fetch (a click tries again).
+private struct SyncControl: View {
     let item: RepoItem
     let status: RepoStatus
-    let commands: Commands
 
     var body: some View {
-        if let problem = item.problem {
-            ProblemNotice(text: RepoPresentation.problemLine(problem), details: problem.details) {
-                if problem.offersTerminal { OpenInTerminalButton(item: item, commands: commands) }
-                if problem.action == .fetch {
-                    Button(Strings.Fetch.tryAgain) { item.fetch() }
-                        .buttonStyle(.hud(.secondary))
-                        .disabled(item.availability(.fetch) != .enabled)
-                }
-            }
-        }
-        if let notice = RepoPresentation.syncNotice(status) {
-            if notice.isDiverged {
-                // With tracked changes, merge's reason says what to do first, and Merge isn't shown.
-                let merge = item.availability(.merge)
-                NoticeBar(tone: .warning, text: notice.text, detail: merge.reason) {
-                    OpenInTerminalButton(item: item, commands: commands)
-                    if merge == .enabled {
-                        // Primary only with nothing to commit (untracked files allow a merge), so
-                        // the view has one primary. Never focused for the user: a stray Space
-                        // would make a merge commit.
-                        ActionButton(title: Strings.Menu.merge, availability: merge, isPrimary: status.changes.isEmpty)
-                        {
-                            item.merge()
-                        }
+        let upstream = status.upstream.flatMap { $0.gone ? nil : $0 }
+        let fetching = item.activity == .fetch
+        let failed = item.problem?.action == .fetch
+        // It works as usual while Recent commits is open: the info bar stays visible.
+        Button {
+            item.fetch()
+        } label: {
+            HStack(spacing: HUDStyle.Info.digitGap) {
+                if let upstream {
+                    // Diverged: both in warn.
+                    let diverged = upstream.ahead > 0 && upstream.behind > 0
+                    Group {
+                        Text("↑\(upstream.ahead)")
+                        Text("↓\(upstream.behind)")
                     }
+                    .foregroundStyle(diverged ? AnyShapeStyle(HUDStyle.Colors.warn) : AnyShapeStyle(.secondary))
                 }
-            } else {
-                let pull = item.availability(.pull)
-                let isPrimary = pullIsPrimary(item, status)
-                NoticeBar(tone: .info, text: notice.text, detail: notice.detail) {
-                    if pull != .hidden {
-                        ActionButton(
-                            title: Strings.Menu.pull, availability: pull, isPrimary: isPrimary,
-                            key: Strings.Hints.pull.keys.first
-                        ) { item.pull() }
-                        .takesRequestedFocus(commands.selection, if: isPrimary)
-                    }
+                Spacer(minLength: 0)
+                if fetching {
+                    ProgressView().controlSize(.mini)
+                } else if failed {
+                    Image(systemName: Symbols.error).foregroundStyle(HUDStyle.Colors.alert)
+                } else {
+                    Image(systemName: Symbols.fetch)
                 }
             }
+            .font(.system(size: HUDStyle.bodySize))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .outlineBox()
         }
-        if let warning = item.warning {
-            Label(warning, systemImage: Symbols.warning)
-                .foregroundStyle(HUDStyle.Colors.warn)
-        }
-        if status.changes.isEmpty {
-            Spacer()
-            Text(RepoPresentation.noChangesLine(status))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-            ActionRow(item: item, status: status, commands: commands)
-            Spacer()
-            RecentCommits(item: item, selection: commands.selection)
-        } else {
-            ChangesList(item: item, changes: status.changes)
-            // A merge in progress or a conflict hides commit, and with it the message.
-            if focusTarget(item) == .message {
-                MessageField(
-                    item: item, wantsFocus: commands.selection.wantsFocus,
-                    tookFocus: { commands.selection.wantsFocus = false }
-                )
-                .frame(height: HUDStyle.Message.height)
-                .background(HUDStyle.Colors.raise, in: RoundedRectangle(cornerRadius: HUDStyle.Message.cornerRadius))
-            }
-            ActionRow(item: item, status: status, commands: commands)
-            RecentCommits(item: item, selection: commands.selection)
-        }
-    }
-}
-
-/// Stash and Pop stash on the left, Push and Commit on the right, as `availability(_:)` says:
-/// hidden, greyed out with the reason as a tooltip, or enabled. ⌘↩'s action is the primary one:
-/// Commit while there are changes, else Push when ⌘↩ pushes.
-private struct ActionRow: View {
-    let item: RepoItem
-    let status: RepoStatus
-    let commands: Commands
-
-    var body: some View {
-        let push = item.availability(.push)
-        let commit = item.availability(.commit)
-        let stash = item.availability(.stash)
-        let pop = item.availability(.pop)
-        if [push, commit, stash, pop].contains(where: { $0 != .hidden }) {
-            HStack(spacing: HUDStyle.CardButton.spacing) {
-                if stash != .hidden {
-                    ActionButton(title: Strings.Actions.stash, availability: stash, isPrimary: false) { item.stash() }
-                }
-                if pop != .hidden {
-                    ActionButton(
-                        title: RepoPresentation.popTitle(stashCount: status.stashCount), availability: pop,
-                        isPrimary: false
-                    ) { item.pop() }
-                }
-                Spacer()
-                if push != .hidden {
-                    // Primary only when ⌘↩ pushes: a greyed "Pull first" is not.
-                    let isPrimary = item.commandReturn == .push
-                    ActionButton(
-                        title: RepoPresentation.pushTitle(status, push), availability: push,
-                        isPrimary: isPrimary, key: isPrimary ? Strings.Hints.commandReturnKey : nil,
-                        action: { item.push() }
-                    )
-                    .takesRequestedFocus(commands.selection, if: isPrimary)
-                }
-                if commit != .hidden {
-                    let ticks = RepoPresentation.ticks(selected: item.selectedChanges, changes: status.changes)
-                    ActionButton(
-                        title: RepoPresentation.commitTitle(selected: ticks.ticked, of: ticks.of), availability: commit,
-                        isPrimary: true, key: Strings.Hints.commandReturnKey, action: { commands.commit(item) })
-                }
-            }
-        }
-    }
-}
-
-/// Recent commits (§5.9), at the bottom of the view: closed, one line with the last commit; open,
-/// the last 10, ↑ marking those not pushed. Open or closed is kept for the window. "No commits
-/// yet" on a branch with none; nothing until the list is first read.
-private struct RecentCommits: View {
-    let item: RepoItem
-    let selection: Selection
-
-    var body: some View {
-        if let commits = item.commits {
-            // Redrawn each minute, so the ages move on by themselves.
-            TimelineView(.everyMinute) { context in
-                VStack(alignment: .leading, spacing: HUDStyle.Commits.gap) {
-                    Button {
-                        selection.showsCommits.toggle()
-                    } label: {
-                        HStack(spacing: HUDStyle.Commits.gap) {
-                            Image(
-                                systemName: selection.showsCommits ? Symbols.disclosureOpen : Symbols.disclosureClosed
-                            )
-                            .font(.system(size: HUDStyle.Commits.chevronSize, weight: .semibold))
-                            .frame(width: HUDStyle.Commits.chevronSize)
-                            Text(Strings.History.recentCommits)
-                                .font(.system(size: HUDStyle.secondarySize, weight: .semibold))
-                            if !selection.showsCommits {
-                                if let last = commits.first {
-                                    CommitRow(commit: last, now: context.date)
-                                } else {
-                                    Text(Strings.RepoView.noCommitsYet)
-                                }
-                            }
-                        }
-                        .foregroundStyle(.secondary)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(selection.showsCommits ? Strings.History.shown : Strings.History.hidden)
-                    if selection.showsCommits {
-                        if commits.isEmpty {
-                            Text(Strings.RepoView.noCommitsYet)
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, HUDStyle.Commits.indent)
-                        } else {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(commits, id: \.self) { commit in
-                                    CommitRow(commit: commit, now: context.date)
-                                        .frame(height: HUDStyle.Files.rowHeight)
-                                }
-                            }
-                            .padding(.leading, HUDStyle.Commits.indent)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One commit: ↑ when it isn't pushed, its short hash (selectable), subject (already made
-/// `Visible` by the core) and age.
-private struct CommitRow: View {
-    let commit: Commit
-    let now: Date
-
-    var body: some View {
-        let age = RepoPresentation.age(of: commit.date, now: now)
-        HStack(spacing: HUDStyle.Commits.gap) {
-            Text(commit.isPushed ? "" : "↑")
-                .frame(width: HUDStyle.Commits.arrowWidth)
-                .foregroundStyle(.secondary)
-            Text(commit.shortHash)
-                .font(.system(size: HUDStyle.secondarySize, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            Text(commit.subject)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: HUDStyle.Commits.gap)
-            Text(age)
-                .font(.system(size: HUDStyle.secondarySize))
-                .foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(.plain)
+        .disabled(fetching || item.availability(.fetch) != .enabled)
+        // With no digits, the tooltip and VoiceOver say why ("Not pushed yet · Fetch (⌘R)").
+        .help(RepoPresentation.syncHelp(status))
         .accessibilityLabel(
-            [commit.shortHash, commit.subject, age, commit.isPushed ? nil : Strings.History.notPushed]
-                .compactMap { $0 }.joined(separator: ", "))
+            upstream.map {
+                [Strings.Sidebar.toPush($0.ahead), Strings.Sidebar.toPull($0.behind), Strings.Menu.fetch]
+                    .joined(separator: ", ")
+            } ?? RepoPresentation.syncHelp(status))
     }
 }
 
-/// A card button for one of the repo's actions, greyed out with its reason as a tooltip. `key`
-/// shows a keycap: ⌘↩ on the button ⌘↩ presses, ⇧⌘P on Pull.
-private struct ActionButton: View {
-    let title: String
-    let availability: Availability
-    let isPrimary: Bool
-    var key: String?
+extension View {
+    /// HeadsUp's outline control: 24 pt tall, 10 pt inside padding, a hairline border.
+    fileprivate func outlineBox() -> some View {
+        modifier(OutlineBox())
+    }
+}
+
+private struct OutlineBox: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HUDStyle.Info.cornerRadius)
+        content
+            .padding(.horizontal, HUDStyle.Info.controlPadding)
+            .frame(maxWidth: .infinity, minHeight: HUDStyle.Info.controlHeight, maxHeight: HUDStyle.Info.controlHeight)
+            .overlay(
+                shape.strokeBorder(
+                    HUDStyle.Colors.line, lineWidth: HUDStyle.lineWidth(contrast: contrast, displayScale: displayScale))
+            )
+            .contentShape(shape)
+    }
+}
+
+// MARK: Simple mode
+
+/// Nothing to commit: a description, one main button and text links, centered in the body. The
+/// config lines to approve are listed under the description.
+private struct SimpleBody: View {
+    let item: RepoItem
+    let block: RepoPresentation.SimpleBlock
+    let commands: Commands
+
+    var body: some View {
+        VStack(spacing: HUDStyle.Simple.gap) {
+            Spacer(minLength: 0)
+            VStack(spacing: HUDStyle.Info.lineGap) {
+                // A line that blocks nothing, in warn, above the state's own text.
+                if let warning = block.warning {
+                    Description(text: warning, tone: .warning)
+                }
+                Description(text: block.description, tone: block.tone)
+            }
+            .frame(maxWidth: HUDStyle.Simple.descriptionMaxWidth)
+            if !block.configKeys.isEmpty {
+                ScrollView {
+                    Text(block.configKeys.joined(separator: "\n"))
+                        .font(.system(size: HUDStyle.Drawer.fontSize, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(HUDStyle.Drawer.padding)
+                }
+                .frame(maxWidth: HUDStyle.Simple.descriptionMaxWidth, maxHeight: HUDStyle.Drawer.maxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    HUDStyle.Colors.codeBackground, in: RoundedRectangle(cornerRadius: HUDStyle.Drawer.cornerRadius))
+            }
+            if let main = block.main {
+                MainButton(control: main, isAccent: block.mainIsAccent, minWidth: HUDStyle.Simple.mainMinWidth) {
+                    commands.perform(main.action, on: item)
+                }
+            }
+            if !block.links.isEmpty {
+                Links(item: item, controls: block.links, commands: commands)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The simple block's description: secondary, or in warn with ⚠, or in red with ⓧ.
+private struct Description: View {
+    let text: String
+    let tone: RepoPresentation.Tone
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: HUDStyle.Simple.iconGap) {
+            switch tone {
+            case .normal: EmptyView()
+            case .warning: Image(systemName: Symbols.warning).accessibilityHidden(true)
+            case .error: Image(systemName: Symbols.error).accessibilityHidden(true)
+            }
+            Text(text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .font(.system(size: HUDStyle.bodySize))
+        .foregroundStyle(color)
+        .accessibilityElement(children: .combine)
+        // A warning or an error is announced; the calm line of a clean repo isn't, on every selection.
+        .announcing(tone == .normal ? nil : text)
+    }
+
+    private var color: AnyShapeStyle {
+        switch tone {
+        case .normal: AnyShapeStyle(.secondary)
+        case .warning: AnyShapeStyle(HUDStyle.Colors.warn)
+        case .error: AnyShapeStyle(HUDStyle.Colors.alertText)
+        }
+    }
+}
+
+/// A HUD card button for the body's main action or Commit, with its keycap; greyed out with its
+/// reason as a tooltip.
+private struct MainButton: View {
+    let control: RepoPresentation.Control
+    let isAccent: Bool
+    var minWidth: CGFloat = 0
     let action: @MainActor () -> Void
 
     var body: some View {
@@ -450,35 +328,169 @@ private struct ActionButton: View {
             action()
         } label: {
             HStack(spacing: HUDStyle.CardButton.gap) {
-                Text(title)
-                if let key { Keycap(key: key) }
+                Text(control.title)
+                if let key = control.key { Keycap(key: key) }
             }
+            .frame(minWidth: minWidth)
         }
-        .buttonStyle(.hud(isPrimary ? .primary : .secondary))
-        .disabled(availability != .enabled)
-        .help(availability.reason ?? "")
-        .accessibilityLabel(title)
+        .buttonStyle(.hud(isAccent ? .primary : .secondary))
+        .disabled(control.availability != .enabled)
+        .help(control.availability.reason ?? "")
+        .accessibilityLabel(control.title)
     }
 }
 
-/// Open in Terminal, as a card button in a notice.
-private struct OpenInTerminalButton: View {
+/// Text links separated by "·": Stash, Pop stash, Open in Terminal, Details…
+private struct Links: View {
     let item: RepoItem
+    let controls: [RepoPresentation.Control]
     let commands: Commands
 
     var body: some View {
-        Button {
-            commands.openInTerminal(item)
-        } label: {
-            Label(Strings.Menu.openInTerminal, systemImage: Symbols.terminal)
+        HStack(spacing: HUDStyle.Info.dotGap) {
+            ForEach(Array(controls.enumerated()), id: \.offset) { index, control in
+                if index > 0 {
+                    Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                LinkButton(item: item, control: control, commands: commands)
+            }
         }
-        .buttonStyle(.hud(.secondary))
+        .font(.system(size: HUDStyle.secondarySize))
+    }
+}
+
+/// One text link. Details opens git's whole output in a popover; the others act at once.
+private struct LinkButton: View {
+    let item: RepoItem
+    let control: RepoPresentation.Control
+    let commands: Commands
+
+    var body: some View {
+        if control.action == .details {
+            DetailsLink(details: detailsText(item))
+        } else {
+            Button(control.key.map { "\(control.title) \($0)" } ?? control.title) {
+                commands.perform(control.action, on: item)
+            }
+            .buttonStyle(.link)
+            .disabled(control.availability != .enabled)
+            .help(control.availability.reason ?? "")
+            .accessibilityLabel(control.title)
+        }
+    }
+}
+
+/// The output a Details link shows: the last failed action's, or the failed status read's.
+@MainActor
+private func detailsText(_ item: RepoItem) -> String {
+    if let problem = item.problem { return problem.details }
+    if case .failed(let failure) = item.state { return failure.details }
+    return ""
+}
+
+/// "Details": opens git's whole output, mono and selectable, in a popover.
+private struct DetailsLink: View {
+    let details: String
+
+    private let isShown = State(initialValue: false)
+
+    var body: some View {
+        Button(Strings.Actions.details) { isShown.wrappedValue = true }
+            .buttonStyle(.link)
+            .popover(isPresented: isShown.projectedValue, arrowEdge: .bottom) {
+                ScrollView {
+                    Text(details)
+                        .font(.system(size: HUDStyle.Drawer.fontSize, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(HUDStyle.Drawer.padding)
+                }
+                .frame(width: HUDStyle.Drawer.popoverWidth)
+                .frame(maxHeight: HUDStyle.Drawer.maxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+    }
+}
+
+// MARK: Form mode
+
+/// Changes to commit: the status line when needed, the files, the message field, and the footer
+/// with its links on the left and Commit on the right, edge to edge.
+private struct FormBody: View {
+    let item: RepoItem
+    let statusLine: RepoPresentation.StatusLine?
+    let footerLinks: [RepoPresentation.Control]
+    let commands: Commands
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HUDStyle.Content.gap) {
+            if let statusLine {
+                StatusLineView(item: item, line: statusLine, commands: commands)
+            }
+            if case .ready(let status) = item.state {
+                ChangesList(item: item, changes: status.changes)
+                MessageField(item: item, selection: commands.selection)
+                    .frame(height: HUDStyle.Message.height)
+                    .background(
+                        HUDStyle.Colors.raise, in: RoundedRectangle(cornerRadius: HUDStyle.Message.cornerRadius))
+                HStack(spacing: HUDStyle.CardButton.spacing) {
+                    Links(item: item, controls: footerLinks, commands: commands)
+                    Spacer()
+                    let ticks = RepoPresentation.ticks(selected: item.selectedChanges, changes: status.changes)
+                    let commit = item.availability(.commit)
+                    let control = RepoPresentation.Control(
+                        .commit, RepoPresentation.commitTitle(selected: ticks.ticked, of: ticks.of),
+                        key: Strings.Keys.commandReturn, availability: commit)
+                    MainButton(control: control, isAccent: true) { commands.perform(.commit, on: item) }
+                }
+            }
+        }
+    }
+}
+
+/// One line above the files: an icon, the text, and its links on the right. Not a box.
+private struct StatusLineView: View {
+    let item: RepoItem
+    let line: RepoPresentation.StatusLine
+    let commands: Commands
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: HUDStyle.Status.gap) {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(line.text)
+                .foregroundStyle(line.kind == .failed ? AnyShapeStyle(HUDStyle.Colors.alertText) : color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: HUDStyle.Status.gap)
+            Links(item: item, controls: line.links, commands: commands)
+        }
+        .font(.system(size: HUDStyle.secondarySize))
+        // A warning or a failure is announced; behind and ahead aren't, on every selection.
+        .announcing(line.kind == .warning || line.kind == .failed ? line.text : nil)
+    }
+
+    private var symbol: String {
+        switch line.kind {
+        case .behind: Symbols.behind
+        case .ahead: Symbols.ahead
+        case .warning: Symbols.warning
+        case .failed: Symbols.error
+        }
+    }
+
+    private var color: AnyShapeStyle {
+        switch line.kind {
+        case .behind, .ahead: AnyShapeStyle(.secondary)
+        case .warning: AnyShapeStyle(HUDStyle.Colors.warn)
+        case .failed: AnyShapeStyle(HUDStyle.Colors.alertText)
+        }
     }
 }
 
 /// The changed files, each with its tick, and Select all above them. The list scrolls on its own;
-/// the message and the buttons stay put. The ticks are greyed out while commit isn't offered (a
-/// merge in progress, a conflict); a conflicted file can't be ticked.
+/// the message and the footer stay put. A conflicted file can't be ticked.
 private struct ChangesList: View {
     let item: RepoItem
     let changes: [Change]
@@ -486,7 +498,6 @@ private struct ChangesList: View {
     var body: some View {
         let ticked = Set(item.selectedChanges.map(\.path))
         let ticks = RepoPresentation.ticks(selected: item.selectedChanges, changes: changes)
-        let canTick = item.availability(.commit) != .hidden
         VStack(alignment: .leading, spacing: HUDStyle.Files.gap) {
             HStack {
                 Text(Strings.RepoView.changesTitle(changes.count))
@@ -505,7 +516,6 @@ private struct ChangesList: View {
                     Text(Strings.RepoView.selectAll)
                 }
                 .toggleStyle(.checkbox)
-                .disabled(!canTick)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -515,7 +525,7 @@ private struct ChangesList: View {
                             isTicked: Binding(
                                 get: { ticked.contains(change.path) }, set: { _ in item.toggle(change.path) })
                         )
-                        .disabled(!canTick || change.kind == .conflicted)
+                        .disabled(change.kind == .conflicted)
                     }
                 }
             }
@@ -558,31 +568,5 @@ private struct ChangeRow: View {
         .accessibilityLabel(
             [Strings.RepoView.kindName(change.kind), folder + file]
                 .joined(separator: ", ") + (change.looksSecret ? ". " + Strings.RepoView.looksSecret : ""))
-    }
-}
-
-/// The repo's own settings that could run commands: listed as they are, with Allow.
-private struct ApprovalView: View {
-    let item: RepoItem
-    let keys: [String]
-    let commands: Commands
-
-    var body: some View {
-        NoticeBar(tone: .warning, text: Strings.RepoView.needsApproval) {
-            OpenInTerminalButton(item: item, commands: commands)
-            Button(Strings.Actions.allow, action: item.allow)
-                .buttonStyle(.hud(.primary))
-        }
-        ScrollView {
-            Text(keys.joined(separator: "\n"))
-                .font(.system(size: HUDStyle.Drawer.fontSize, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(HUDStyle.Drawer.padding)
-        }
-        .frame(maxHeight: HUDStyle.Drawer.maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(HUDStyle.Colors.codeBackground, in: RoundedRectangle(cornerRadius: HUDStyle.Drawer.cornerRadius))
-        Spacer()
     }
 }

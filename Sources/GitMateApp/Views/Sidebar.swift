@@ -1,21 +1,22 @@
-import AppKit
 import GitMateCore
 import SwiftUI
 
 /// The repo list: a native source list in the user's order. Drag a row to reorder it; drop
 /// folders between rows to add them there, or anywhere else on the list to add them at the end.
-/// A click or ↩ puts focus in the message field; ↑↓ only change the selection.
+/// Selecting a repo, by click or keyboard, leaves focus here; ↩ moves it to the message field.
+/// Focus comes back when asked (Esc in the field, the field going away, Recent commits closing).
 struct Sidebar: View {
     let commands: Commands
 
     private let isTargeted = State(initialValue: false)
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         let model = commands.model
-        List(selection: Binding(get: { commands.selection.id }, set: { select($0) })) {
+        List(selection: Binding(get: { commands.selection.id }, set: { commands.select($0) })) {
             Section(Strings.Sidebar.title) {
                 ForEach(model.repos, id: \.id) { item in
-                    SidebarRow(item: item)
+                    SidebarRow(item: item, hasForm: isForm(commands.body(of: item)))
                         .contextMenu { RepoMenu(item: item, commands: commands) }
                 }
                 .onMove { model.move(from: $0, to: $1) }
@@ -25,10 +26,12 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .onKeyPress(.return) {
-            guard let id = commands.selection.id else { return .ignored }
-            commands.select(id, focus: true)
-            return .handled
+        .focused($isFocused)
+        .onKeyPress(.return) { commands.focusMessage() ? .handled : .ignored }
+        .onChange(of: commands.selection.focusRequest, initial: true) { _, request in
+            guard request == .sidebar else { return }
+            isFocused = true
+            commands.selection.focusRequest = nil
         }
         .onDrop(of: DroppedFolders.types, isTargeted: isTargeted.projectedValue) { providers in
             commands.add(providers)
@@ -45,19 +48,18 @@ struct Sidebar: View {
     }
 }
 
-extension Sidebar {
-    /// The list's selection changed: by a click, which moves focus on to the message field, or
-    /// by the keyboard, which keeps it in the list.
-    private func select(_ id: RepoID?) {
-        let type = NSApp.currentEvent?.type
-        commands.select(id, focus: type == .leftMouseDown || type == .leftMouseUp)
-    }
+/// The body is a form: there are changes to commit, so ↩ has a message field to go to.
+private func isForm(_ body: RepoPresentation.Body) -> Bool {
+    if case .form = body { return true }
+    return false
 }
 
 /// One repo: its icon chip, name and second line, and on the right at most one status glyph,
 /// the native change-count badge and ahead/behind.
 private struct SidebarRow: View {
     let item: RepoItem
+    /// The repo has changes to commit: VoiceOver says ↩ writes the message.
+    let hasForm: Bool
 
     var body: some View {
         let row = RepoPresentation.row(
@@ -96,6 +98,7 @@ private struct SidebarRow: View {
         .badge(row.changeCount)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityHint(hasForm ? Strings.Sidebar.returnHint : "")
     }
 }
 

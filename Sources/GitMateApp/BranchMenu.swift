@@ -3,10 +3,10 @@ import GitMateCore
 import SwiftUI
 
 /// The branch menu (§5.7, ⌘B): a native menu of the repo's local branches, the current one
-/// checked, shown under the branch chip. Choosing one switches to it; a refused switch shows in
-/// the notice bar. The list comes from `loadBranches`, which the chip calls in the background when
-/// it appears and this calls again at once, so it is usually there by the time the menu opens;
-/// until then the menu says it is loading.
+/// checked, shown under the branch selector. Choosing one switches to it; a refused switch shows in
+/// the body, as a failed action does. The list comes from `loadBranches`, which the selector calls
+/// in the background when it appears and this calls again at once, so it is usually there by the
+/// time the menu opens; until then the menu says it is loading.
 @MainActor
 enum BranchMenu {
     static func show(for item: RepoItem, under anchor: NSView) {

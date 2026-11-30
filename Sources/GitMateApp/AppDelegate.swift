@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Folders dropped on the Dock icon to launch GitMate, which arrive before the model exists.
     private var pendingFolders: [URL] = []
     private var keyObserver: NSObjectProtocol?
+    private var keyMonitor: Any?
     private var network: NetworkMonitor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,6 +25,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             apply: { count in NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil })
         model.start()
         network = NetworkMonitor(model: model)
+        // Esc and ⌘↩ close Recent commits before anything else sees them (⌘↩ runs nothing then).
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Only the modifier keys count: Caps Lock, and the keypad flag keypad Enter carries, don't.
+            let key = (
+                event.keyCode, event.modifierFlags.intersection([.command, .option, .control, .shift]),
+                event.windowNumber
+            )
+            let closes = MainActor.assumeIsolated {
+                self?.closesCommits(keyCode: key.0, modifiers: key.1, windowNumber: key.2) ?? false
+            }
+            return closes ? nil : event
+        }
         showWindow()
         NSApp.activate()
         commands.add(pendingFolders)
@@ -73,37 +86,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// ⌘P: push, or publish to origin.
     @objc func push(_ sender: Any?) {
-        commands?.selected?.push()
+        perform(.push)
     }
 
     /// ⇧⌘P: pull, fast-forward only.
     @objc func pull(_ sender: Any?) {
-        commands?.selected?.pull()
+        perform(.pull)
     }
 
     /// Merge the upstream into a diverged branch with a clean tree.
     @objc func merge(_ sender: Any?) {
-        commands?.selected?.merge()
+        perform(.merge)
     }
 
     /// Stash every change, untracked files too.
     @objc func stash(_ sender: Any?) {
-        commands?.selected?.stash()
+        perform(.stash)
     }
 
     /// Pop the latest stash.
     @objc func pop(_ sender: Any?) {
-        commands?.selected?.pop()
+        perform(.pop)
     }
 
-    /// ⌘B: the branch menu, under the branch chip.
+    /// ⌘Y: show or hide Recent commits.
+    @objc func toggleCommits(_ sender: Any?) {
+        commands?.toggleCommits()
+    }
+
+    /// ⌘B: the branch menu, under the branch selector.
     @objc func switchBranch(_ sender: Any?) {
         if let commands, let item = commands.selected { commands.showBranchMenu(item) }
     }
 
     /// ⌘R: fetch this repo now.
     @objc func fetch(_ sender: Any?) {
-        commands?.selected?.fetch()
+        perform(.fetch)
+    }
+
+    private func perform(_ action: RepoPresentation.Action) {
+        if let commands, let item = commands.selected { commands.perform(action, on: item) }
+    }
+
+    /// Esc, or ⌘↩, while Recent commits covers the body of the window: it closes, and the key goes
+    /// no further. Not in a sheet, a popover or a menu, which have windows or loops of their own.
+    private func closesCommits(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, windowNumber: Int) -> Bool {
+        guard let commands, commands.selection.showsCommits, windowNumber == window?.windowNumber else {
+            return false
+        }
+        let isEscape = keyCode == KeyCode.escape && modifiers.isEmpty
+        let isCommandReturn = (keyCode == KeyCode.return || keyCode == KeyCode.keypadEnter) && modifiers == .command
+        guard isEscape || isCommandReturn else { return false }
+        commands.selection.closeCommits()
+        return true
+    }
+
+    /// The virtual key codes the key monitor looks for.
+    private enum KeyCode {
+        static let `return`: UInt16 = 36
+        static let escape: UInt16 = 53
+        static let keypadEnter: UInt16 = 76
     }
 
     /// ⌥⌘R: fetch every repo now.
@@ -114,12 +156,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// ⌘1–⌘9: the item's tag is the repo's place in the list.
     @objc func goToRepo(_ sender: NSMenuItem) {
         guard let commands, commands.model.repos.indices.contains(sender.tag) else { return }
-        commands.select(commands.model.repos[sender.tag].id, focus: true)
+        commands.select(commands.model.repos[sender.tag].id)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let commands else { return false }
         let model = commands.model
+        // Commit, Stash and Merge need the body, which Recent commits covers while open.
+        let bodyActions = [
+            #selector(commitOrPush(_:)), #selector(stash(_:)), #selector(pop(_:)), #selector(merge(_:)),
+        ]
+        let needsBody = menuItem.action.map { bodyActions.contains($0) } ?? false
+        menuItem.toolTip = nil
+        if needsBody && commands.selection.showsCommits {
+            menuItem.toolTip = Strings.History.closeFirst
+            return false
+        }
         switch menuItem.action {
         case #selector(addRepo(_:)):
             return model.gitProblem == nil && model.loadError == nil
@@ -149,6 +201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 menuItem.title = RepoPresentation.popMenuTitle(stashCount: status.stashCount)
             }
             return item.availability(.pop) == .enabled
+        case #selector(toggleCommits(_:)):
+            menuItem.title =
+                commands.selection.showsCommits ? Strings.Menu.hideRecentCommits : Strings.Menu.showRecentCommits
+            return commands.selected?.commits != nil
         case #selector(switchBranch(_:)):
             return commands.selected?.availability(.switchBranch) == .enabled
         case #selector(fetch(_:)):

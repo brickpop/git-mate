@@ -43,6 +43,7 @@ enum MainMenu {
         let sidebar = item(Strings.Menu.showSidebar, #selector(NSSplitViewController.toggleSidebar(_:)), "s")
         sidebar.keyEquivalentModifierMask = [.control, .command]
         view.addItem(sidebar)
+        view.addItem(item(Strings.Menu.showRecentCommits, #selector(AppDelegate.toggleCommits(_:)), "y"))
         view.delegate = viewDelegate
 
         let repository = NSMenu(title: Strings.Menu.repository)

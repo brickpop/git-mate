@@ -104,45 +104,6 @@ public enum RepoPresentation {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// The line in place of the file list when there is nothing to commit.
-    public static func noChangesLine(_ status: RepoStatus) -> String {
-        guard case .branch = status.head else {
-            if case .unborn = status.head { return Strings.RepoView.noCommitsYet }
-            return Strings.RepoView.noChanges
-        }
-        guard let upstream = status.upstream, !upstream.gone else { return Strings.RepoView.notOnOrigin }
-        if upstream.behind > 0 { return Strings.RepoView.noLocalChanges }
-        if upstream.ahead > 0 { return Strings.RepoView.notPushedYet(upstream.ahead) }
-        return Strings.RepoView.allPushed
-    }
-
-    /// The notice above the content while the branch is behind or has diverged; nil otherwise.
-    public static func syncNotice(_ status: RepoStatus) -> SyncNotice? {
-        guard case .branch = status.head, let upstream = status.upstream, upstream.behind > 0 else {
-            return nil
-        }
-        let branch = branchName(status.head)
-        let upstreamName = Visible.text(upstream.name)
-        if upstream.ahead > 0 {
-            return SyncNotice(
-                isDiverged: true,
-                text: Strings.RepoView.diverged(
-                    branch: branch, upstream: upstreamName, ahead: upstream.ahead, behind: upstream.behind),
-                detail: nil)
-        }
-        return SyncNotice(
-            isDiverged: false, text: Strings.RepoView.behind(upstream.behind, upstream: upstreamName),
-            detail: status.changes.isEmpty ? nil : Strings.RepoView.pullBeforeCommit)
-    }
-
-    /// See `syncNotice(_:)`.
-    public struct SyncNotice: Equatable, Sendable {
-        /// Diverged (warn colour, Merge and Open in Terminal), or only behind (Pull).
-        public let isDiverged: Bool
-        public let text: String
-        public let detail: String?
-    }
-
     /// A changed file's path as the file list shows it: its folder (with the trailing slash, or
     /// empty) and its file name, made `Visible`. The path itself stays as git gave it.
     public static func pathParts(_ path: String) -> (folder: String, file: String) {
@@ -190,10 +151,8 @@ public enum RepoPresentation {
         return selected == total ? Strings.Actions.commit(selected) : Strings.Actions.commit(selected, of: total)
     }
 
-    /// The Push button: "Push 2 commits", "Push to origin" with no upstream or a gone one, or,
-    /// greyed out, its reason ("Pull first").
-    public static func pushTitle(_ status: RepoStatus, _ availability: Availability) -> String {
-        if let reason = availability.reason { return reason }
+    /// The Push button: "Push 2 commits", or "Push to origin" with no upstream or a gone one.
+    public static func pushTitle(_ status: RepoStatus) -> String {
         guard let upstream = status.upstream, !upstream.gone else { return Strings.Actions.pushToOrigin }
         return Strings.Actions.push(upstream.ahead)
     }
@@ -206,26 +165,48 @@ public enum RepoPresentation {
         return Strings.Actions.pushToOrigin
     }
 
-    /// The hint bar for a repo (layout §(c)), the main action first: ⌘↩ when it commits (also
-    /// while commit is greyed out, so ⌘↩ can say why) or pushes, ⇧⌘P when pull is offered, ⌘T
-    /// when diverged, then ⌘R and ⌘B. With no main action, Add Repo too. A repo whose status
-    /// isn't read gets Terminal, Finder and Add Repo.
+    /// Where keyboard focus is, for the hint bar (repo view v2).
+    public enum HintFocus: Equatable, Sendable {
+        /// The sidebar, or anywhere but the two below.
+        case list
+        /// The commit message field.
+        case message
+        /// The open Recent commits panel.
+        case commits
+    }
+
+    /// The hint bar for a repo, at most four hints, the main action first. With the commits panel
+    /// open, or in the message field, its own keys. In the list, form mode: ⌘↩ commit (also while
+    /// commit is greyed out, so ⌘↩ can say why), ↩ message, ⇧⌘P when pull is offered, ⌘R, ⌘B.
+    /// Otherwise as the layout's table (§(c)): ⌘↩ push, ⇧⌘P pull, ⌘T when diverged or blocked, ⌘R, ⌘B, and
+    /// Add Repo with no main action. A repo whose status isn't read gets Terminal, Finder and Add Repo.
     public static func hints(
-        availability: (RepoAction) -> Availability, commandReturn: CommandReturn
+        focus: HintFocus = .list, availability: (RepoAction) -> Availability, commandReturn: CommandReturn
     ) -> [Hint] {
+        switch focus {
+        case .commits: return Strings.Hints.commitsPanel
+        case .message: return Strings.Hints.messageField
+        case .list: break
+        }
+        guard availability(.fetch) != .hidden else { return Strings.Hints.repo }
         var hints: [Hint] = []
         if commandReturn == .commit || availability(.commit) != .hidden {
-            hints.append(Strings.Hints.commit)
+            hints = [Strings.Hints.commit, Strings.Hints.message]
         } else if commandReturn == .push {
             hints.append(Strings.Hints.push)
         }
         if availability(.pull) == .enabled { hints.append(Strings.Hints.pull) }
-        if availability(.merge) != .hidden { hints.append(Strings.Hints.terminal) }
-        guard availability(.fetch) != .hidden else { return Strings.Hints.repo }
+        // Diverged with nothing to commit, or blocked by a merge or conflicts (only fetch is
+        // offered then, so switching is hidden): the way forward is the terminal.
+        let blocked = availability(.switchBranch) == .hidden
+        if blocked || (availability(.merge) != .hidden && availability(.commit) == .hidden) {
+            hints.append(Strings.Hints.terminal)
+        }
         let hasMainAction = !hints.isEmpty
         hints.append(Strings.Hints.fetch)
         if availability(.switchBranch) != .hidden { hints.append(Strings.Hints.branch) }
-        return hasMainAction ? hints : hints + [Strings.Hints.addRepo]
+        if !hasMainAction { hints.append(Strings.Hints.addRepo) }
+        return Array(hints.prefix(4))
     }
 
     /// The Pop stash button: "Pop stash (2)" with more than one stash.

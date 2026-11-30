@@ -57,7 +57,8 @@ private struct RepoSplitView: View {
                 HintBar(
                     hints: selected.map { item in
                         RepoPresentation.hints(
-                            availability: { item.availability($0) }, commandReturn: item.commandReturn)
+                            focus: commands.selection.hintFocus, availability: { item.availability($0) },
+                            commandReturn: item.commandReturn)
                     } ?? Strings.Hints.repo,
                     notice: model.notice, reason: commands.selection.reason, model: model)
             }

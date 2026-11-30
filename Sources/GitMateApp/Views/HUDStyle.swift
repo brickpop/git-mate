@@ -11,7 +11,7 @@ enum HUDStyle {
     enum Colors {
         /// `--line-strong`: hairlines and borders.
         static var line: Color { Color(nsColor: .separatorColor) }
-        /// `--raise`: card buttons at rest and notice bars.
+        /// `--raise`: card buttons at rest, the message field and the hovered commits box.
         static var raise: Color { Color(nsColor: .tertiarySystemFill) }
         /// `--raise2`: a button under the pointer, and the footer pills.
         static var raise2: Color { Color(nsColor: .secondarySystemFill) }
@@ -85,14 +85,6 @@ enum HUDStyle {
         static let dropRingRadius: CGFloat = 8
     }
 
-    enum Header {
-        static let titleSize: CGFloat = 18
-        /// The Fetch icon button, and its spinner.
-        static let iconButton: CGFloat = 20
-        static let padding: CGFloat = 16
-        static let gap: CGFloat = 12
-    }
-
     enum Content {
         static let padding: CGFloat = 16
         static let gap: CGFloat = 12
@@ -106,32 +98,12 @@ enum HUDStyle {
         static let gap: CGFloat = 8
     }
 
-    /// The commit message field, above the action row.
+    /// The commit message field, full width above the form footer.
     enum Message {
         static let height: CGFloat = 72
         static let cornerRadius: CGFloat = 8
         /// Between the border and the text.
         static let inset: CGFloat = 6
-    }
-
-    /// The Recent commits row and list.
-    enum Commits {
-        static let gap: CGFloat = 6
-        static let chevronSize: CGFloat = 10
-        /// The list sits under the title, past the chevron.
-        static let indent: CGFloat = 16
-        /// The ↑ column.
-        static let arrowWidth: CGFloat = 10
-    }
-
-    /// The branch chip in the header, in HeadsUp's model chip style.
-    enum BranchChip {
-        /// Between the label and the menu arrow.
-        static let gap: CGFloat = 4
-        static let arrowSize: CGFloat = 8
-        static let height: CGFloat = 24
-        static let padding: CGFloat = 8
-        static let cornerRadius: CGFloat = 6
     }
 
     enum Footer {
@@ -154,23 +126,59 @@ enum HUDStyle {
         static let iconGap: CGFloat = 4
     }
 
-    enum Notice {
-        static let height: CGFloat = 36
-        static let cornerRadius: CGFloat = 10
-        static let padding: CGFloat = 12
-        static let gap: CGFloat = 8
-        static let fontSize: CGFloat = 13
-        static let detailSize: CGFloat = 12
-        /// The padding above and below a two-line notice.
-        static let detailPadding: CGFloat = 8
-    }
-
-    /// The details drawer under a problem notice: git's whole output.
+    /// git's whole output (the Details popover) and the config lines to approve: mono, selectable.
     enum Drawer {
         static let maxHeight: CGFloat = 180
+        static let popoverWidth: CGFloat = 420
         static let cornerRadius: CGFloat = 8
         static let padding: CGFloat = 10
         static let fontSize: CGFloat = 11.5
+    }
+
+    /// The info bar: the path and fetch time on the left; the branch selector and the sync control
+    /// in one column on the right, 160–260 pt wide.
+    enum Info {
+        static let gap: CGFloat = 12
+        /// Between the two lines of each side.
+        static let lineGap: CGFloat = 4
+        static let columnMinWidth: CGFloat = 160
+        static let columnMaxWidth: CGFloat = 260
+        /// The outline controls (HeadsUp's): 24 pt tall, 10 pt inside padding.
+        static let controlHeight: CGFloat = 24
+        static let controlPadding: CGFloat = 10
+        static let cornerRadius: CGFloat = 6
+        /// Between ↑2 and ↓0 in the sync control.
+        static let digitGap: CGFloat = 12
+        static let iconGap: CGFloat = 6
+        static let arrowSize: CGFloat = 8
+        /// Around a "·" between words or links.
+        static let dotGap: CGFloat = 4
+    }
+
+    /// The Recent commits box: 36 pt closed, radius 10, 12 pt padding.
+    enum Panel {
+        static let height: CGFloat = 36
+        static let cornerRadius: CGFloat = 10
+        static let padding: CGFloat = 12
+        static let gap: CGFloat = 6
+        static let chevronSize: CGFloat = 10
+        /// The ↑ column of the open list.
+        static let arrowWidth: CGFloat = 10
+        static let rowPadding: CGFloat = 4
+        static let rowLineGap: CGFloat = 2
+    }
+
+    /// Simple mode: the centered block.
+    enum Simple {
+        static let gap: CGFloat = 12
+        static let iconGap: CGFloat = 6
+        static let descriptionMaxWidth: CGFloat = 420
+        static let mainMinWidth: CGFloat = 220
+    }
+
+    /// Form mode's status line above the files.
+    enum Status {
+        static let gap: CGFloat = 6
     }
 
     enum Welcome {

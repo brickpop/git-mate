@@ -2,25 +2,51 @@ import AppKit
 import GitMateCore
 import Observation
 
-/// The window's own state, not the core's: the repo selected in the sidebar, whether its view
-/// should take focus, and why ⌘↩ did nothing.
+/// The window's own state, not the core's: the repo selected in the sidebar, where keyboard focus
+/// is and is asked to go, whether Recent commits is open, and why ⌘↩ did nothing.
 @MainActor
 @Observable
 final class Selection {
     private(set) var id: RepoID?
-    /// Set by a selection that should move focus into the repo's view (a click, ⌘1–⌘9, ↩, an add):
-    /// to the message field, or else the primary button (layout › Keyboard). What takes focus
-    /// clears it; a view with neither clears it too, so focus stays in the sidebar. A selection
-    /// with ↑↓ clears it.
-    var wantsFocus = false
+    /// Where focus is asked to go: the message field (↩ in the sidebar, closing Recent commits) or
+    /// the sidebar (Esc in the field, the field going away). The view that takes it clears it.
+    var focusRequest: FocusTarget?
+    /// The message field has keyboard focus, for the hint bar.
+    var messageHasFocus = false
+    /// Recent commits covers the body. It starts closed, and selecting a repo closes it.
+    private(set) var showsCommits = false
+    /// The message field had focus when Recent commits opened, so closing it goes back there.
+    private var messageHadFocus = false
     /// Why ⌘↩ did nothing, for the hint bar to show for a moment.
     private(set) var reason: Notice?
-    /// The Recent commits list is open. Kept for the window, not per repo; it starts closed.
-    var showsCommits = false
 
-    func select(_ id: RepoID?, focus: Bool) {
+    enum FocusTarget {
+        case message, sidebar
+    }
+
+    /// Selecting a repo leaves focus where it is, in the sidebar, and closes Recent commits.
+    func select(_ id: RepoID?) {
         self.id = id
-        wantsFocus = focus
+        showsCommits = false
+        focusRequest = nil
+    }
+
+    func openCommits() {
+        messageHadFocus = messageHasFocus
+        showsCommits = true
+    }
+
+    /// Closes Recent commits; focus goes back to the message field if it was there, else to the
+    /// sidebar.
+    func closeCommits() {
+        showsCommits = false
+        focusRequest = messageHadFocus ? .message : .sidebar
+    }
+
+    /// Where focus is, for the hint bar.
+    var hintFocus: RepoPresentation.HintFocus {
+        if showsCommits { return .commits }
+        return messageHasFocus ? .message : .list
     }
 
     func say(_ text: String) {
@@ -37,8 +63,8 @@ final class Commands {
     let selection: Selection
     /// The main window, for sheets.
     weak var window: NSWindow?
-    /// The selected repo's branch chip, for the branch menu to pop up under.
-    weak var branchChip: NSView?
+    /// The selected repo's branch selector, for the branch menu to pop up under.
+    weak var branchSelector: NSView?
 
     init(model: AppModel, selection: Selection) {
         self.model = model
@@ -50,10 +76,10 @@ final class Commands {
         model.repos.first { $0.id == selection.id }
     }
 
-    /// Selects a repo, which then reads its change sizes for the default message. With `focus`,
-    /// its view takes focus once it is shown.
-    func select(_ id: RepoID?, focus: Bool = false) {
-        selection.select(id, focus: focus)
+    /// Selects a repo, which then reads its change sizes for the default message. Focus stays
+    /// where it is.
+    func select(_ id: RepoID?) {
+        selection.select(id)
         selected?.select()
     }
 
@@ -74,18 +100,67 @@ final class Commands {
         }
     }
 
-    /// The branch menu (the chip, ⌘B), under the chip; a beep when switching isn't offered.
+    /// The branch menu (the selector, ⌘B), under the selector; a beep when switching isn't offered.
     func showBranchMenu(_ item: RepoItem) {
-        guard item.availability(.switchBranch) == .enabled, let chip = branchChip, chip.window != nil else {
+        guard item.availability(.switchBranch) == .enabled, let selector = branchSelector, selector.window != nil else {
             NSSound.beep()
             return
         }
-        BranchMenu.show(for: item, under: chip)
+        BranchMenu.show(for: item, under: selector)
     }
 
     /// Commits the ticked files. A failed commit keeps the message and shows the problem.
     func commit(_ item: RepoItem) {
         Task { _ = await item.commit() }
+    }
+
+    /// Runs one of the body's buttons or links, a menu item or the sync control. Push, Pull and
+    /// Fetch close Recent commits first, so you see what happens; the others are only on screen,
+    /// or in the menu, while it is closed.
+    func perform(_ action: RepoPresentation.Action, on item: RepoItem) {
+        switch action {
+        case .push, .pull, .fetch:
+            if selection.showsCommits { selection.closeCommits() }
+        default:
+            break
+        }
+        switch action {
+        case .commit: commit(item)
+        case .push: item.push()
+        case .pull: item.pull()
+        case .merge: item.merge()
+        case .fetch: item.fetch()
+        case .stash: item.stash()
+        case .pop: item.pop()
+        case .locate: locate(item)
+        case .allow: item.allow()
+        case .openInTerminal: openInTerminal(item)
+        case .removeFromList: remove(item)
+        // The view shows the popover itself.
+        case .details: break
+        }
+    }
+
+    // MARK: Recent commits and focus
+
+    /// Opens or closes Recent commits (⌘Y, a click on its box or its header).
+    func toggleCommits() {
+        if selection.showsCommits { selection.closeCommits() } else { selection.openCommits() }
+    }
+
+    /// ↩ in the sidebar: focus moves to the message field, when the repo has one.
+    func focusMessage() -> Bool {
+        // Recent commits covers the body: there is no field to go to.
+        guard !selection.showsCommits, let item = selected, case .form = body(of: item) else { return false }
+        selection.focusRequest = .message
+        return true
+    }
+
+    /// What the selected repo's body shows now.
+    func body(of item: RepoItem) -> RepoPresentation.Body {
+        RepoPresentation.body(
+            state: item.state, problem: item.problem, fetchedByUser: item.fetchedByUser,
+            availability: { item.availability($0) })
     }
 
     // MARK: Adding repos
@@ -105,12 +180,12 @@ final class Commands {
     }
 
     /// Adds folders from the picker, a drop or the Dock icon, at `index` in the list (the end
-    /// when nil), then selects the first one, added or already there, ready for its message.
+    /// when nil), then selects the first one, added or already there.
     func add(_ folders: [URL], at index: Int? = nil) {
         guard !folders.isEmpty else { return }
         Task {
             let ids = await model.add(folders, at: index)
-            if let first = ids.first { select(first, focus: true) }
+            if let first = ids.first { select(first) }
         }
     }
 
@@ -134,7 +209,7 @@ final class Commands {
         let id = item.id
         Task {
             guard await run(panel), let folder = panel.url else { return }
-            if let located = await model.relocate(id, to: folder) { select(located, focus: true) }
+            if let located = await model.relocate(id, to: folder) { select(located) }
         }
     }
 

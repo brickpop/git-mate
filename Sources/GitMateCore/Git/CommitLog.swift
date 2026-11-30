@@ -34,7 +34,7 @@ enum CommitLog {
             }
             commits.append(
                 Commit(
-                    shortHash: fields[start + 1], author: Visible.text(fields[start + 2]),
+                    hash: hash, shortHash: fields[start + 1], author: Visible.text(fields[start + 2]),
                     date: Date(timeIntervalSince1970: time), subject: Visible.text(fields[start + 4]),
                     isPushed: isPushed(hash)))
         }

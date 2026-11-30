@@ -146,6 +146,10 @@ import Testing
         #expect(item.commits?.first?.author == "Test")
         #expect(
             item.commits?.first?.shortHash == String(box.git(["rev-parse", "--short", "HEAD"], in: repo).dropLast()))
+        // The full hash, for Copy Hash: each commit's own, as git has it.
+        #expect(
+            item.commits?.map(\.hash)
+                == box.git(["log", "--format=%H"], in: repo).split(separator: "\n").map(String.init))
 
         item.push()
         await model.idle()
@@ -210,6 +214,9 @@ import Testing
     @Test func logOutputThatIsntFiveFieldsPerCommitIsRefused() {
         let good = "abc123\0abc\0Ada\0100\0Hi\0\n"
         #expect(CommitLog.parse(Data(good.utf8)) { _ in true }?.map(\.subject) == ["Hi"])
+        // The hash is read without the newline that starts each record after the first.
+        let two = good + "def456\0def\0Bo\0200\0Yo\0\n"
+        #expect(CommitLog.parse(Data(two.utf8)) { _ in true }?.map(\.hash) == ["abc123", "def456"])
         #expect(CommitLog.parse(Data()) { _ in true } == [])
         for bad in ["abc123\0abc\0Ada\0100\0", "gpg: Signature\0abc\0Ada\0100\0Hi\0", "abc\0abc\0Ada\0soon\0Hi\0"] {
             #expect(CommitLog.parse(Data(bad.utf8)) { _ in true } == nil, "\(bad)")

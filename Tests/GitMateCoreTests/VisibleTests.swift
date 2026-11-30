@@ -76,7 +76,15 @@ import Testing
             head: .branch("ma\u{202E}in"),
             upstream: Upstream(name: "origin/\u{202E}x", ahead: 0, behind: 1, gone: false),
             changes: [], stashCount: 0, operation: nil)
-        let text = RepoPresentation.syncNotice(behind)?.text ?? ""
-        #expect(text.contains("origin/\\u{202E}x") && !text.contains("\u{202E}"))
+        let body = RepoPresentation.body(
+            state: .ready(behind), problem: nil, fetchedByUser: true,
+            availability: {
+                RepoRules.availability($0, state: .ready(behind), activity: nil, selected: [], message: "")
+            })
+        guard case .simple(let block) = body else {
+            Issue.record("expected a simple block")
+            return
+        }
+        #expect(block.description.contains("origin/\\u{202E}x") && !block.description.contains("\u{202E}"))
     }
 }
