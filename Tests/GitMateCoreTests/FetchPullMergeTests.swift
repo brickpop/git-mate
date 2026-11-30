@@ -8,18 +8,13 @@ import Testing
 @Suite struct FetchPullMergeTests {
     private let box = GitSandbox()
     private let clock = ManualClock()
-    private let scheduler: ManualScheduler
     private let runner = RecordingRunner()
-
-    init() {
-        scheduler = ManualScheduler(clock: clock)
-    }
 
     /// The model started on `repo`, which the user fetched once before (§5.2), so the start
     /// fetches it; every queue done.
     private func open(_ repo: String, offline: Bool = false) async throws -> (AppModel, RepoItem) {
         box.listFetched([repo])
-        let model = AppModel(ports: box.ports(runner: runner, clock: clock, scheduler: scheduler))
+        let model = AppModel(ports: box.ports(runner: runner, clock: clock))
         if offline { model.networkChanged(online: false) }
         model.start()
         await model.idle()
@@ -32,12 +27,11 @@ import Testing
 
     private var fetches: [GitRequest] { runner.requests.filter { $0.subcommand == "fetch" } }
 
-    /// Moves the time on by whole 5-minute rounds, letting each one finish.
-    private func rounds(_ count: Int, _ model: AppModel) async {
-        for _ in 0..<count {
-            scheduler.advance(by: AppModel.fetchInterval)
-            await model.idle()
-        }
+    /// The user comes back after `minutes`: the time moves on, then the window becomes key.
+    private func focus(after minutes: Double, _ model: AppModel) async {
+        clock.advance(by: minutes * 60)
+        model.windowBecameKey()
+        await model.idle()
     }
 
     // MARK: Smart fetch (§5.2)
@@ -102,7 +96,7 @@ import Testing
             ports: AppModel.Ports(
                 runner: runner, dataFolder: URL(fileURLWithPath: box.temp.at("data")),
                 cacheFolder: URL(fileURLWithPath: box.temp.at("cache")), environment: environment, home: box.home,
-                loginShell: "/bin/false", clock: clock, scheduler: scheduler))
+                loginShell: "/bin/false", clock: clock))
         model.start()
         await model.idle()
         let item = try #require(model.repos.first)
@@ -117,7 +111,8 @@ import Testing
     }
 
     @Test func aRepoHasOneAutomaticFetchAtATime() async throws {
-        // Each automatic fetch takes a moment; focus and a round come while it runs (Revy 1).
+        // Each automatic fetch takes a moment; focus, a selection and the network come while it
+        // runs (Revy 1).
         let fixture = Fixture.runner()
         let runner = FakeRunner { request in
             if request.subcommand == "fetch" {
@@ -130,14 +125,13 @@ import Testing
         let model = AppModel(
             ports: AppModel.Ports(
                 runner: runner, dataFolder: base.dataFolder, cacheFolder: base.cacheFolder,
-                environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock,
-                scheduler: scheduler))
+                environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
         model.start()
         let item = try #require(model.repos.first)
         for _ in 0..<100 where item.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(item.activity == .fetch)
         model.windowBecameKey()
-        scheduler.advance(by: AppModel.fetchInterval)
+        item.select()
         model.networkChanged(online: true)
         await model.idle()
         #expect(runner.requests.filter { $0.subcommand == "fetch" }.count == 1)
@@ -148,17 +142,18 @@ import Testing
     @Test func anAddedReposRemoteIsNeverContactedUntilTheUserFetches() async throws {
         let (upstream, repo) = box.cloned("planted")
         box.commit("new.txt", "new\n", in: upstream, push: true)
-        let model = AppModel(ports: box.ports(runner: runner, clock: clock, scheduler: scheduler))
+        let model = AppModel(ports: box.ports(runner: runner, clock: clock))
         model.start()
         _ = await model.add([URL(fileURLWithPath: repo)])
         await model.idle()
         let item = try #require(model.repos.first)
         #expect(!item.fetchedByUser)
 
-        // Focus after a minute, rounds, and the network coming back: nothing reaches the remote.
-        clock.advance(by: 61)
-        model.windowBecameKey()
-        await rounds(2, model)
+        // Focus after a minute, selecting it, and the network coming back: nothing reaches the
+        // remote.
+        await focus(after: 1, model)
+        item.select()
+        await focus(after: 10, model)
         model.networkChanged(online: false)
         model.networkChanged(online: true)
         await model.idle()
@@ -170,13 +165,13 @@ import Testing
         await model.idle()
         #expect(item.fetchedByUser)
         #expect(status(item)?.upstream?.behind == 1)
-        await rounds(1, model)
+        await focus(after: 5, model)
         #expect(fetches.map(\.background) == [false, true])
 
         // Saved: the next launch fetches it by itself.
         let json = try String(contentsOfFile: box.temp.at("data/repos.json"), encoding: .utf8)
         #expect(json.contains("\"fetchedByUser\" : true"))
-        let next = AppModel(ports: box.ports(runner: runner, clock: clock, scheduler: scheduler))
+        let next = AppModel(ports: box.ports(runner: runner, clock: clock))
         next.start()
         await next.idle()
         #expect(next.repos.first?.fetchedByUser == true)
@@ -194,7 +189,7 @@ import Testing
         box.commit("mine.txt", "mine\n", in: rejected)
         box.commit("mine.txt", "mine\n", in: pushes)
 
-        let model = AppModel(ports: box.ports(runner: runner, clock: clock, scheduler: scheduler))
+        let model = AppModel(ports: box.ports(runner: runner, clock: clock))
         model.start()
         _ = await model.add([rejected, pulls, pushes].map { URL(fileURLWithPath: $0) })
         await model.idle()
@@ -220,29 +215,66 @@ import Testing
 
         box.commit("new.txt", "new\n", in: upstream, push: true)
         let moved = try #require(await model.relocate(item.id, to: URL(fileURLWithPath: box.temp.at("moved"))))
-        await rounds(1, model)
+        await focus(after: 5, model)
         let relocated = try #require(model.repos.first { $0.id == moved })
         #expect(!relocated.fetchedByUser)
         #expect(fetches.count == 1)
     }
 
-    @Test func focusFetchesOnlyAfterAMinuteAndARoundRunsEveryFiveMinutes() async throws {
+    @Test func focusFetchesOnlyAfterAMinute() async throws {
         let (_, repo) = box.cloned("clone")
         let (model, _) = try await open(repo)
         #expect(fetches.count == 1)
 
-        clock.advance(by: 30)
-        model.windowBecameKey()
+        await focus(after: 0.5, model)
+        #expect(fetches.count == 1)
+        await focus(after: 31.0 / 60, model)
+        #expect(fetches.count == 2)
+    }
+
+    @Test func selectingARepoFetchesItAtMostOnceAMinute() async throws {
+        let (upstream, first) = box.cloned("first")
+        box.git(["clone", "-q", box.temp.at("remote.git"), "second"], in: box.temp.path)
+        let second = box.temp.at("second")
+        box.listFetched([first, second])
+        let model = AppModel(ports: box.ports(runner: runner, clock: clock))
+        model.start()
+        await model.idle()
+        let (a, b) = (model.repos[0], model.repos[1])
+        let atStart = fetches.count
+        #expect(atStart == 2)
+
+        // Fresh from the start: moving through the list doesn't fetch again within the minute.
+        b.select()
+        a.select()
+        b.select()
+        await model.idle()
+        #expect(fetches.count == atStart)
+
+        // A minute later, selecting a repo fetches that one only, and shows what's new.
+        box.commit("new.txt", "new\n", in: upstream, push: true)
+        clock.advance(by: 61)
+        b.select()
+        await model.idle()
+        #expect(fetches.count == atStart + 1 && fetches.last?.directory == second)
+        #expect(fetches.last?.background == true)
+        #expect(status(b)?.upstream?.behind == 1 && status(a)?.upstream?.behind == 0)
+        a.select()
+        b.select()
+        a.select()
+        await model.idle()
+        #expect(fetches.count == atStart + 2)
+    }
+
+    @Test func nothingIsFetchedWithoutFocusOrASelection() async throws {
+        let (_, repo) = box.cloned("clone")
+        let (model, _) = try await open(repo)
+        #expect(fetches.count == 1)
+        // An hour with the window in the background: no timer runs.
+        clock.advance(by: 3600)
+        try await Task.sleep(for: .milliseconds(100))
         await model.idle()
         #expect(fetches.count == 1)
-
-        clock.advance(by: 31)
-        model.windowBecameKey()
-        await model.idle()
-        #expect(fetches.count == 2)
-
-        await rounds(1, model)
-        #expect(fetches.count == 3)
     }
 
     @Test func aFailedAutomaticFetchPausesThatRepoForThirtyMinutes() async throws {
@@ -253,9 +285,9 @@ import Testing
         #expect(item.problem?.action == .fetch)
         #expect(item.needsAttention)
 
-        await rounds(5, model)  // 25 minutes
+        await focus(after: 25, model)
         #expect(fetches.count == 1)
-        await rounds(1, model)  // 30 minutes
+        await focus(after: 5, model)  // 30 minutes
         #expect(fetches.count == 2)
     }
 
@@ -271,7 +303,7 @@ import Testing
         #expect(fetches.last?.arguments.first == "fetch")
         #expect(item.problem?.action == .fetch)
 
-        await rounds(1, model)
+        await focus(after: 5, model)
         #expect(fetches.count == 3 && fetches.last?.background == true)
     }
 
@@ -280,7 +312,7 @@ import Testing
         box.git(["remote", "set-url", "origin", box.temp.at("gone.git")], in: repo)
         let (model, item) = try await open(repo, offline: true)
         #expect(model.isOffline)
-        await rounds(1, model)
+        await focus(after: 5, model)
         #expect(fetches.isEmpty)
 
         item.fetch()
@@ -288,9 +320,12 @@ import Testing
         #expect(fetches.count == 1)
         #expect(item.problem == nil && !item.needsAttention)
 
+        // Back online, nothing runs in the background: the next focus fetches (§5.2).
         model.networkChanged(online: true)
         await model.idle()
-        #expect(fetches.count == 2)
+        #expect(!model.isOffline && fetches.count == 1)
+        await focus(after: 1, model)
+        #expect(fetches.count == 2 && fetches.last?.background == true)
         #expect(item.problem?.action == .fetch)
         model.networkChanged(online: false)
         #expect(item.problem == nil)
@@ -300,7 +335,7 @@ import Testing
         let (_, repo) = box.cloned("clone")
         box.git(["config", "core.sshCommand", "touch \(box.temp.at("ran")); ssh"], in: repo)
         let (model, item) = try await open(repo)
-        await rounds(1, model)
+        await focus(after: 5, model)
         #expect(item.state == .needsApproval(["core.sshcommand=touch \(box.temp.at("ran")); ssh"]))
         #expect(fetches.isEmpty)
         #expect(item.availability(.fetch) == .hidden)
@@ -317,8 +352,7 @@ import Testing
         let model = AppModel(
             ports: AppModel.Ports(
                 runner: runner, dataFolder: base.dataFolder, cacheFolder: base.cacheFolder,
-                environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock,
-                scheduler: scheduler))
+                environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
         model.start()
         let item = try #require(model.repos.first)
         for _ in 0..<100 where item.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -327,7 +361,7 @@ import Testing
         item.fetch()
         await model.idle()
         #expect(runner.requests.filter { $0.subcommand == "fetch" }.map(\.background) == [true, false])
-        // The cancelled fetch is no failure: no problem, and the next round tries again.
+        // The cancelled fetch is no failure: no problem, and the next focus or selection tries again.
         #expect(item.problem == nil && item.activity == nil && item.lastFetch == clock.now)
     }
 

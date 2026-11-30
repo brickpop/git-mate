@@ -99,13 +99,12 @@ final class GitSandbox {
     /// Ports with the real runner, keeping `repos.json` in `data`. The login shell can't be
     /// read (`/bin/false`), so git runs with `TestGit.environment`.
     func ports(
-        runner: ProcessRunner = POSIXProcessRunner(), clock: Clock = SystemClock(),
-        scheduler: Scheduler = SystemScheduler()
+        runner: ProcessRunner = POSIXProcessRunner(), clock: Clock = SystemClock()
     ) -> AppModel.Ports {
         AppModel.Ports(
             runner: runner, dataFolder: URL(fileURLWithPath: temp.at("data")),
             cacheFolder: URL(fileURLWithPath: temp.at("cache")), environment: TestGit.environment(home: home),
-            home: home, loginShell: "/bin/false", clock: clock, scheduler: scheduler)
+            home: home, loginShell: "/bin/false", clock: clock)
     }
 
     /// Lists `repos` in `repos.json`, as fetched by the user once (§5.2), so automatic fetches

@@ -223,9 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     /// The real git, `~/Library/Application Support/GitMate` and `~/Library/Caches/GitMate`, and
-    /// the core's own system clock and scheduler (the defaults), which run the 5-minute fetches
-    /// with the window closed too. A debug build started with GITMATE_FIXTURES=1 shows the core's
-    /// fixtures instead: one repo in each state, on a fake git.
+    /// the core's own system clock (the default). A debug build started with GITMATE_FIXTURES=1
+    /// shows the core's fixtures instead: one repo in each state, on a fake git.
     private static func ports() -> AppModel.Ports {
         #if DEBUG
             if ProcessInfo.processInfo.environment["GITMATE_FIXTURES"] == "1" { return Fixture.ports() }

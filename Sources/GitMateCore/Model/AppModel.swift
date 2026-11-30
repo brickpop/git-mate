@@ -18,14 +18,12 @@ public final class AppModel {
         public let loginShell: String
         /// The time, for the fetch rules (§5.2).
         public let clock: Clock
-        /// The automatic fetch every 5 minutes, also with the window closed (§5.2).
-        public let scheduler: Scheduler
 
         public init(
             runner: ProcessRunner, dataFolder: URL?, cacheFolder: URL,
             environment: [String: String] = ProcessInfo.processInfo.environment,
             home: String = NSHomeDirectory(), loginShell: String = ShellEnvironment.loginShell,
-            clock: Clock = SystemClock(), scheduler: Scheduler = SystemScheduler()
+            clock: Clock = SystemClock()
         ) {
             self.runner = runner
             self.dataFolder = dataFolder
@@ -34,7 +32,6 @@ public final class AppModel {
             self.home = home
             self.loginShell = loginShell
             self.clock = clock
-            self.scheduler = scheduler
         }
     }
 
@@ -55,15 +52,13 @@ public final class AppModel {
     /// How many repos need attention (§5.11), for the Dock badge.
     public var attentionCount: Int { repos.filter(\.needsAttention).count }
 
-    /// Smart fetch (§5.2): a round every 5 minutes; on focus and when going online, only repos
-    /// fetched longer than 60 s ago; after an automatic fetch fails, that repo waits 30 minutes.
-    static let fetchInterval: TimeInterval = 5 * 60
+    /// Smart fetch (§5.2): on focus and on selection, only repos fetched
+    /// longer than 60 s ago; after an automatic fetch fails, that repo waits 30 minutes. There is
+    /// no timer: nothing is fetched while the window isn't in use.
     static let fetchAge: TimeInterval = 60
     static let fetchPause: TimeInterval = 30 * 60
 
     private let ports: Ports
-    /// The next automatic fetch round.
-    private var fetchRound: ScheduledWork?
     private let file: ReposFile
     private let slots = BackgroundSlots()
     /// Git and its environment, once found.
@@ -85,7 +80,6 @@ public final class AppModel {
     public func start() {
         loadList()
         findGitThenRefresh()
-        scheduleFetchRound()
     }
 
     /// Try Again, after a `loadError`: reads `repos.json` again, and the repos with it.
@@ -106,13 +100,12 @@ public final class AppModel {
         }
     }
 
-    /// The network came or went (the app watches it). Offline, nothing is fetched by itself and
-    /// fetch problems go away; back online, the repos due are fetched (§5.2).
+    /// The network came or went (the app watches it, also while GitMate is in the background).
+    /// Offline, nothing is fetched by itself and fetch problems go away. Back online, nothing runs
+    /// yet: the next focus or selection fetches what is due (§5.2).
     public func networkChanged(online: Bool) {
         isOffline = !online
-        if online {
-            fetchDue()
-        } else {
+        if !online {
             for repo in repos { repo.forgetFetchProblem() }
         }
     }
@@ -329,19 +322,14 @@ public final class AppModel {
 
     /// Queues an automatic fetch of each repo that is due, unless offline (§5.2).
     private func fetchDue() {
-        guard reader != nil, !isOffline else { return }
-        for repo in repos { repo.fetchIfDue(now: clock.now) }
+        for repo in repos { fetchIfDue(repo) }
     }
 
-    /// Every 5 minutes, also with the window closed: reads every repo, and fetches those due.
-    private func scheduleFetchRound() {
-        fetchRound?.cancel()
-        fetchRound = ports.scheduler.schedule(at: clock.now.addingTimeInterval(Self.fetchInterval)) { [weak self] in
-            guard let self else { return }
-            self.refreshAll()
-            self.fetchDue()
-            self.scheduleFetchRound()
-        }
+    /// Queues an automatic fetch of `repo` if it is due, unless offline or git isn't found yet
+    /// (§5.2). The repo's own rules decide the rest: fetched by the user, 60 s, the pause.
+    func fetchIfDue(_ repo: RepoItem) {
+        guard reader != nil, !isOffline else { return }
+        repo.fetchIfDue(now: clock.now)
     }
 
     /// A repo for the list. A new or relocated one isn't `fetchedByUser` (§5.2).

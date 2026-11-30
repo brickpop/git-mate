@@ -90,10 +90,13 @@ public final class RepoItem {
     // MARK: Selection and message (§3.3)
 
     /// The repo became selected in the window: it is read again, with its change sizes (for the
-    /// message) and its recent commits.
+    /// message) and its recent commits, and fetched when due (§5.2). Moving through the list
+    /// fetches each repo at most once a minute.
     public func select() {
         model?.selected(self)
         refresh()
+        // And fetched, when due: the repo being looked at is fresh (§5.2).
+        model?.fetchIfDue(self)
     }
 
     /// Ticks or unticks the file at `path`. A conflicted file can't be ticked.
@@ -228,8 +231,8 @@ public final class RepoItem {
     // MARK: Inside the core
 
     /// Queues an automatic fetch (§5.2) unless the user never fetched this repo, one is waiting
-    /// or running, one ran less than
-    /// `AppModel.fetchAge` ago, or fetches are paused after a failure. It runs in the background:
+    /// or running, one ran less than `AppModel.fetchAge` ago, or fetches are paused after a
+    /// failure. It runs in the background:
     /// it waits behind user actions, a user action cancels it, and it runs only on a repo whose
     /// status was read.
     func fetchIfDue(now: Date) {
@@ -243,7 +246,7 @@ public final class RepoItem {
             self.began(.fetch)
             let result = await reader.fetch(self.id.path, allowed: self.allowedConfig)
             self.ended(.fetch)
-            // A user action came first: the next round tries again.
+            // A user action came first: the next focus or selection tries again.
             if result?.ending == .cancelled { return }
             if let result {
                 if result.succeeded {
