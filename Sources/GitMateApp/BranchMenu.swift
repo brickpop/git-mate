@@ -53,7 +53,8 @@ final class ClosureMenuItem: NSMenuItem {
         fatalError("ClosureMenuItem isn't loaded from a nib")
     }
 
-    @objc private func run() {
+    /// AppKit calls a menu action on the main thread.
+    @MainActor @objc private func run() {
         handler()
     }
 }
