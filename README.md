@@ -20,8 +20,29 @@ GitMate shows every repo's state at a glance and turns "commit and push" into ty
 and pressing **⌘↩** twice. It runs your own `git`, so your config, hooks, SSH agent, credentials
 and signing keys keep working.
 
-> [!NOTE]
-> GitMate is at its very start: today the app opens an empty window.
+<p align="center">
+  <img src="docs/screenshots/main.png" width="760" alt="GitMate in dark mode: two repos in the sidebar, git-mate selected on branch main, fetched just now and in sync, with the recent commits open and keyboard hints along the bottom">
+</p>
+
+## What it does
+
+- **Every repo at a glance.** Add folders with ⌘O, or drop them on the repo list or the Dock icon.
+  Each repo shows its branch, ahead and behind, and whether it needs you; the Dock badge counts
+  the ones that do.
+- **Commit in one keystroke.** Select a repo and the changed files are listed, all ticked, with a
+  message already written and selected: type over it, or keep it, and press **⌘↩**. Untick what
+  you don't want. Files that look like secrets (`.env`, keys) start unticked.
+- **Push with the same keystroke.** With nothing left to commit, **⌘↩** pushes, and publishes a
+  new branch to `origin`.
+- **Fetch, pull and merge.** GitMate fetches on its own every few minutes, once you have fetched a
+  repo by hand (**⌘R**, or **⌥⌘R** for all). Pull (**⇧⌘P**) is fast-forward only; when branches
+  have diverged, Merge, or Open in Terminal. A merge that would conflict is undone, so a repo is
+  never left half-merged.
+- **Branches, stash, recent commits.** Switch branch with **⌘B**, stash and pop your changes, and
+  see the last commits, with ↑ on the ones not pushed yet.
+
+GitMate never shows a diff and never rewrites history: for anything more, Open in Terminal is one
+click away.
 
 ## Install
 
