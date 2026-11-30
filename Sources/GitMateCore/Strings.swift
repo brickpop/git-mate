@@ -75,6 +75,7 @@ public enum Strings {
         public static func changesTitle(_ count: Int) -> String { "Changes · \(count)" }
         public static let noCommitsYet = "No commits yet."
         public static let allPushed = "Everything is committed and pushed."
+        public static let nothingToCommit = "Nothing to commit."
         public static let notFetchedYet = "This repo hasn't been fetched yet."
         public static func notPushed(_ count: Int) -> String {
             count == 1 ? "1 commit not pushed yet." : "\(count) commits not pushed yet."

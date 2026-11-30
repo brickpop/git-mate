@@ -128,6 +128,7 @@ enum HUDStyle {
 
     /// git's whole output (the Details popover) and the config lines to approve: mono, selectable.
     enum Drawer {
+        static let minHeight: CGFloat = 60
         static let maxHeight: CGFloat = 180
         static let popoverWidth: CGFloat = 420
         static let cornerRadius: CGFloat = 8

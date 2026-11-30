@@ -146,7 +146,7 @@ import typealias Foundation.TimeInterval
         // A line that blocks nothing goes first, in warn; the state's text and button follow.
         let detached = simple(status(head: .detached(oid: "a1b2c3d"), upstream: nil))
         #expect(detached?.warning == "Not on a branch: commits made here are easy to lose.")
-        #expect(detached?.tone == .normal && detached?.description == "Everything is committed and pushed.")
+        #expect(detached?.tone == .normal && detached?.description == "Nothing to commit.")
         let gone = simple(status(upstream: upstream(gone: true)))
         #expect(gone?.warning == "origin/main was deleted on the remote.")
         #expect(gone?.description == "main is not on origin yet." && gone?.main?.title == "Push to origin")

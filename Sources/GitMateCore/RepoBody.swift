@@ -161,7 +161,13 @@ extension RepoPresentation {
             } else {
                 // Clean: nothing needs doing, so Fetch is secondary.
                 accent = false
-                description = status.head.isUnborn ? Strings.RepoView.noCommitsYet : Strings.RepoView.allPushed
+                // Detached, nothing can be "pushed": it only has nothing to commit.
+                description =
+                    switch status.head {
+                    case .unborn: Strings.RepoView.noCommitsYet
+                    case .detached: Strings.RepoView.nothingToCommit
+                    case .branch: Strings.RepoView.allPushed
+                    }
             }
         }
         // A line that blocks nothing (detached, a gone upstream) goes above the state's own text.
@@ -253,12 +259,5 @@ extension RepoPresentation {
             links.append(Control(.pop, popTitle(stashCount: status.stashCount), availability: pop))
         }
         return links
-    }
-}
-
-extension Head {
-    fileprivate var isUnborn: Bool {
-        if case .unborn = self { return true }
-        return false
     }
 }

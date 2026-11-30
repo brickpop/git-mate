@@ -263,8 +263,11 @@ private struct SimpleBody: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(HUDStyle.Drawer.padding)
                 }
-                .frame(maxWidth: HUDStyle.Simple.descriptionMaxWidth, maxHeight: HUDStyle.Drawer.maxHeight)
-                .fixedSize(horizontal: false, vertical: true)
+                // A height range, not fixedSize, for the reason in `Description`.
+                .frame(
+                    maxWidth: HUDStyle.Simple.descriptionMaxWidth, minHeight: HUDStyle.Drawer.minHeight,
+                    maxHeight: HUDStyle.Drawer.maxHeight
+                )
                 .background(
                     HUDStyle.Colors.codeBackground, in: RoundedRectangle(cornerRadius: HUDStyle.Drawer.cornerRadius))
             }
@@ -294,9 +297,12 @@ private struct Description: View {
             case .warning: Image(systemName: Symbols.warning).accessibilityHidden(true)
             case .error: Image(systemName: Symbols.error).accessibilityHidden(true)
             }
+            // No fixedSize here: it makes the text's height its full wrapped height at any proposed
+            // width, and when the split view measures the column's minimum, at a width near 0,
+            // that is one character per line, hundreds of points. The column's minimum height then
+            // outgrows the window, which centres the content and clips it top and bottom.
             Text(text)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
         .font(.system(size: HUDStyle.bodySize))
@@ -459,9 +465,9 @@ private struct StatusLineView: View {
             Image(systemName: symbol)
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
+            // No fixedSize, for the reason in `Description`.
             Text(line.text)
                 .foregroundStyle(line.kind == .failed ? AnyShapeStyle(HUDStyle.Colors.alertText) : color)
-                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: HUDStyle.Status.gap)
             Links(item: item, controls: line.links, commands: commands)
