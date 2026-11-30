@@ -56,6 +56,7 @@ private enum FocusTarget {
 }
 
 /// The repo's focus target; nil while it is loading, as it isn't known yet.
+@MainActor
 private func focusTarget(_ item: RepoItem) -> FocusTarget? {
     switch item.state {
     case .loading: nil
