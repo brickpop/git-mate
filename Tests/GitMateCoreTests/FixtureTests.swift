@@ -6,9 +6,12 @@ import Testing
 /// The fixtures Fronty's previews use reach every state of §3 through the real model.
 @MainActor
 @Suite struct FixtureTests {
-    /// The model started on every fixture except `.loading`, which never settles.
+    /// The fixtures that never settle: `.loading` never reads its status, `.fetching` never fetches.
+    private static let unsettled: [Fixture] = [.loading, .fetching]
+
+    /// The model started on every fixture that settles.
     private func startedModel() async -> AppModel {
-        let model = AppModel(ports: Fixture.ports(Fixture.allCases.filter { $0 != .loading }))
+        let model = AppModel(ports: Fixture.ports(Fixture.allCases.filter { !Self.unsettled.contains($0) }))
         model.start()
         await model.idle()
         return model
@@ -21,7 +24,7 @@ import Testing
     @Test func everyFixtureReachesItsState() async throws {
         let model = await startedModel()
         #expect(model.gitProblem == nil)
-        #expect(model.repos.map(\.name) == Fixture.allCases.filter { $0 != .loading }.map(\.rawValue))
+        #expect(model.repos.map(\.name) == Fixture.allCases.filter { !Self.unsettled.contains($0) }.map(\.rawValue))
 
         #expect(state(model, .missing) == .missing)
         #expect(state(model, .needsApproval) == .needsApproval(["core.sshcommand=ssh -i ~/.ssh/work"]))
@@ -102,5 +105,72 @@ import Testing
             repo.problem
                 == Problem(
                     action: .push, summary: "This repo has no remote named origin.", details: "", offersTerminal: true))
+    }
+}
+
+/// The step 3 fixtures: fetching, a failed fetch, pull and merge.
+@MainActor
+@Suite struct FetchFixtureTests {
+    private func item(_ fixture: Fixture) async throws -> (AppModel, RepoItem) {
+        let model = AppModel(ports: Fixture.ports([fixture]))
+        model.start()
+        await model.idle()
+        return (model, try #require(model.repos.first))
+    }
+
+    @Test func aFetchInProgressShowsAsTheActivityAndNeedsNothing() async throws {
+        let model = AppModel(ports: Fixture.ports([.fetching]))
+        model.start()
+        let repo = try #require(model.repos.first)
+        for _ in 0..<100 where repo.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(repo.activity == .fetch)
+        #expect(!repo.needsAttention)
+        #expect(repo.availability(.commit) == .hidden && repo.availability(.fetch) == .enabled)
+    }
+
+    @Test func aRepoTheUserNeverFetchedIsntFetched() async throws {
+        let (_, repo) = try await item(.notFetched)
+        #expect(!repo.fetchedByUser && repo.lastFetch == nil)
+        let (_, fetched) = try await item(.clean)
+        #expect(fetched.fetchedByUser && fetched.lastFetch != nil)
+    }
+
+    @Test func aFailedFetchShowsUntilOffline() async throws {
+        let (model, repo) = try await item(.fetchFails)
+        #expect(repo.problem?.action == .fetch)
+        #expect(repo.problem?.summary == "remote: Invalid username or token.")
+        #expect(repo.needsAttention)
+        model.networkChanged(online: false)
+        #expect(repo.problem == nil && !repo.needsAttention)
+    }
+
+    @Test func pullWorksOnBehindAndIsRefusedOverLocalChanges() async throws {
+        let (model, behind) = try await item(.behind)
+        behind.pull()
+        await model.idle()
+        #expect(behind.problem == nil && behind.lastFetch != nil)
+
+        let (refusedModel, refused) = try await item(.pullRefused)
+        refused.pull()
+        await refusedModel.idle()
+        #expect(refused.problem?.action == .pull)
+        #expect(
+            refused.problem?.summary
+                == "error: Your local changes to the following files would be overwritten by merge:")
+    }
+
+    @Test func mergeWorksOnDivergedAndConflictsAreAborted() async throws {
+        let (model, diverged) = try await item(.diverged)
+        diverged.merge()
+        await model.idle()
+        #expect(diverged.problem == nil)
+
+        let (conflictModel, conflicts) = try await item(.mergeConflicts)
+        conflicts.merge()
+        await conflictModel.idle()
+        #expect(
+            conflicts.problem?.summary == "Merging origin/main would cause conflicts in 2 files. Nothing was changed.")
+        #expect(conflicts.problem?.offersTerminal == true)
+        #expect(conflicts.problem?.details.contains("CONFLICT (content)") == true)
     }
 }

@@ -9,6 +9,8 @@
 final class RepoQueue {
     enum Kind: Equatable {
         case refresh
+        /// An automatic fetch (§5.2).
+        case fetch
         case action(RepoAction)
     }
 

@@ -16,8 +16,12 @@ public enum RepoConfig {
         "core.hookspath", "core.fsmonitor",
     ]
 
-    /// `-c` options every background command starts with: no hooks, no fsmonitor command.
-    public static let backgroundOverrides = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+    /// `-c` options every background command starts with: no hooks, no fsmonitor command, and no
+    /// credential prompt (a global `core.askPass` would show a window).
+    public static let backgroundOverrides = [
+        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.askPass=", "-c",
+        "credential.interactive=false",
+    ]
 
     /// The repo's own entries (local and worktree scope) that aren't allowed, as `key=value`
     /// lines exactly as git has them, sorted. Empty: background work may run. They are compared

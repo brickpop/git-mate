@@ -1,3 +1,6 @@
+import struct Foundation.Date
+import typealias Foundation.TimeInterval
+
 /// What the window shows for a repo, worked out from its state: the sidebar row, the lines and
 /// button titles of the repo view, and the hint bar. Pure functions, so the views hold no rules
 /// of their own and every case is tested on Linux.
@@ -203,12 +206,38 @@ public enum RepoPresentation {
         return Strings.Actions.pushToOrigin
     }
 
-    /// The hint bar for a repo: ⌘↩ first when it commits or pushes (also while commit is greyed
-    /// out, so ⌘↩ can say why), then Terminal and Finder; with no ⌘↩, Add Repo.
-    public static func hints(commit: Availability, commandReturn: CommandReturn) -> [Hint] {
-        if commandReturn == .commit || commit != .hidden { return [Strings.Hints.commit] + Strings.Hints.repoActions }
-        if commandReturn == .push { return [Strings.Hints.push] + Strings.Hints.repoActions }
-        return Strings.Hints.repo
+    /// The hint bar for a repo (layout §(c)), the main action first: ⌘↩ when it commits (also
+    /// while commit is greyed out, so ⌘↩ can say why) or pushes, ⇧⌘P when pull is offered, ⌘T
+    /// when diverged, then ⌘R. With only ⌘R, Add Repo too. A repo whose status isn't read gets
+    /// Terminal, Finder and Add Repo.
+    public static func hints(
+        availability: (RepoAction) -> Availability, commandReturn: CommandReturn
+    ) -> [Hint] {
+        var hints: [Hint] = []
+        if commandReturn == .commit || availability(.commit) != .hidden {
+            hints.append(Strings.Hints.commit)
+        } else if commandReturn == .push {
+            hints.append(Strings.Hints.push)
+        }
+        if availability(.pull) == .enabled { hints.append(Strings.Hints.pull) }
+        if availability(.merge) != .hidden { hints.append(Strings.Hints.terminal) }
+        guard availability(.fetch) != .hidden else { return Strings.Hints.repo }
+        hints.append(Strings.Hints.fetch)
+        return hints.count == 1 ? hints + [Strings.Hints.addRepo] : hints
+    }
+
+    /// The line under the header's Fetch button: "Not fetched yet" until the user fetches, pulls
+    /// or pushes the repo by hand (it isn't fetched automatically before that, §5.2); then
+    /// "Fetched just now", "Fetched 2 min ago", "Fetched 3 h ago", "Fetched 2 days ago"; nil
+    /// before the first fetch of this run.
+    public static func fetchedLine(lastFetch: Date?, fetchedByUser: Bool, now: Date) -> String? {
+        guard fetchedByUser else { return Strings.Fetch.notYet }
+        guard let lastFetch else { return nil }
+        let minutes = Int(max(0, now.timeIntervalSince(lastFetch)) / 60)
+        if minutes < 1 { return Strings.Fetch.justNow }
+        if minutes < 60 { return Strings.Fetch.minutesAgo(minutes) }
+        if minutes < 24 * 60 { return Strings.Fetch.hoursAgo(minutes / 60) }
+        return Strings.Fetch.daysAgo(minutes / (24 * 60))
     }
 }
 

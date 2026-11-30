@@ -63,10 +63,44 @@ struct GitActions: Sendable {
         return push.succeeded ? nil : Problem(action: .push, result: push)
     }
 
-    /// After a rejected push: fetch at once, so the repo shows behind or diverged (§5.6).
+    /// A fetch the user started (§5.2): by hand, in a pull, or after a rejected push (§5.6).
+    /// The problem is reported as `action`'s.
     @concurrent
-    func fetch(_ repo: String) async {
-        _ = await git(["fetch", "--quiet", "--no-auto-maintenance"], in: repo, timeout: Self.fetchTimeout)
+    func fetch(_ repo: String, for action: RepoAction = .fetch) async -> Problem? {
+        let fetch = await git(["fetch", "--quiet", "--no-auto-maintenance"], in: repo, timeout: Self.fetchTimeout)
+        return fetch.succeeded ? nil : Problem(action: action, result: fetch)
+    }
+
+    /// Pull (§5.3): a fetch, then a fast-forward to the upstream. Not `git pull`, so pull settings
+    /// can't change what happens. When local changes would be overwritten, git refuses and nothing
+    /// changes.
+    @concurrent
+    func pull(_ repo: String) async -> Problem? {
+        if let problem = await fetch(repo, for: .pull) { return problem }
+        let merge = await git(["merge", "--ff-only", "@{upstream}"], in: repo, timeout: Self.hookTimeout)
+        return merge.succeeded ? nil : Problem(action: .pull, result: merge)
+    }
+
+    /// Merge (§5.4): merges the upstream into a clean tree. A merge that fails and is left in
+    /// progress (conflicts, or a hook that refused the merge commit) is aborted at once, so the
+    /// repo is as it was. With conflicts, the problem says how many files; otherwise it is git's.
+    @concurrent
+    func merge(_ repo: String, upstream: String) async -> Problem? {
+        let merge = await git(["merge", "--no-edit", "@{upstream}"], in: repo, timeout: Self.hookTimeout)
+        if merge.succeeded { return nil }
+        let problem = Problem(action: .merge, result: merge)
+        let inProgress = await git(
+            ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], in: repo, timeout: GitReader.readTimeout)
+        guard inProgress.succeeded else { return problem }
+        let unmerged = await git(
+            ["diff", "--name-only", "--diff-filter=U", "-z"], in: repo, timeout: GitReader.readTimeout)
+        let conflicts = unmerged.succeeded ? unmerged.stdout.split(separator: 0).count : 0
+        let abort = await git(["merge", "--abort"], in: repo, timeout: Self.hookTimeout)
+        guard abort.succeeded else { return Problem(action: .merge, result: abort) }
+        guard conflicts > 0 else { return problem }
+        return Problem(
+            action: .merge, summary: Strings.Merge.conflicts(upstream: upstream, files: conflicts),
+            details: problem.details, offersTerminal: true)
     }
 
     /// Each path as `:(literal)<bytes>`, NUL-separated; with `withOldPaths`, a rename's old path too.

@@ -1,5 +1,8 @@
 import Testing
 
+import struct Foundation.Date
+import typealias Foundation.TimeInterval
+
 @testable import GitMateCore
 
 @Suite struct RepoPresentationTests {
@@ -196,27 +199,59 @@ import Testing
         #expect(RepoPresentation.pushMenuTitle(.loading) == "Push")
     }
 
-    @Test func theHintBarLeadsWithWhatCommandReturnDoes() {
-        let keys = { (hints: [Hint]) in hints.map { "\($0.keys.joined()) \($0.label)" } }
+    // The hint bar per state, as the layout's table (§(c)) lists it, from the core's own rules.
+    @Test func theHintBarFollowsTheLayoutTable() {
+        let changes = [change("a")]
+        #expect(hints(status(upstream: upstream(), changes: changes)) == ["⌘↩ commit", "⌘R fetch"])
         #expect(
-            keys(RepoPresentation.hints(commit: .enabled, commandReturn: .commit))
-                == ["⌘↩ commit", "⌘T terminal", "⇧⌘R Finder"])
+            hints(status(upstream: upstream(behind: 2), changes: changes)) == ["⌘↩ commit", "⇧⌘P pull", "⌘R fetch"])
         // Nothing ticked: ⌘↩ stays in the bar, and pressing it says why.
-        let nothingTicked = RepoPresentation.hints(
-            commit: .disabled(reason: "Select a file first"), commandReturn: .none(reason: "Select a file first"))
-        #expect(keys(nothingTicked).first == "⌘↩ commit")
-        #expect(
-            keys(RepoPresentation.hints(commit: .hidden, commandReturn: .push))
-                == ["⌘↩ push", "⌘T terminal", "⇧⌘R Finder"])
-        #expect(
-            keys(RepoPresentation.hints(commit: .hidden, commandReturn: .none(reason: "Nothing to commit or push.")))
-                == ["⌘T terminal", "⇧⌘R Finder", "⌘O add repo"])
+        #expect(hints(status(upstream: upstream(), changes: changes), selected: []).first == "⌘↩ commit")
+        #expect(hints(status(upstream: upstream(ahead: 2))) == ["⌘↩ push", "⌘R fetch"])
+        #expect(hints(status(upstream: nil)) == ["⌘↩ push", "⌘R fetch"])
+        #expect(hints(status(upstream: upstream(behind: 3))) == ["⇧⌘P pull", "⌘R fetch"])
+        #expect(hints(status(upstream: upstream(ahead: 1, behind: 2))) == ["⌘T terminal", "⌘R fetch"])
+        #expect(hints(status(upstream: upstream())) == ["⌘R fetch", "⌘O add repo"])
+        #expect(hints(state: .missing) == ["⌘T terminal", "⇧⌘R Finder", "⌘O add repo"])
+    }
+
+    @Test func theFetchedLineRoundsDown() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        let line = { (seconds: TimeInterval) in
+            RepoPresentation.fetchedLine(lastFetch: now.addingTimeInterval(-seconds), fetchedByUser: true, now: now)
+        }
+        #expect(RepoPresentation.fetchedLine(lastFetch: nil, fetchedByUser: true, now: now) == nil)
+        // Until the user fetches, pulls or pushes by hand, even after a fetch (§5.2).
+        #expect(RepoPresentation.fetchedLine(lastFetch: nil, fetchedByUser: false, now: now) == "Not fetched yet")
+        #expect(RepoPresentation.fetchedLine(lastFetch: now, fetchedByUser: false, now: now) == "Not fetched yet")
+        #expect(line(59) == "Fetched just now")
+        #expect(line(-5) == "Fetched just now")
+        #expect(line(125) == "Fetched 2 min ago")
+        #expect(line(3 * 3600 + 59 * 60) == "Fetched 3 h ago")
+        #expect(line(24 * 3600) == "Fetched 1 day ago")
+        #expect(line(3 * 24 * 3600) == "Fetched 3 days ago")
     }
 
     // MARK: Helpers
 
     private func row(_ state: RepoState, activity: RepoAction? = nil, problem: Problem? = nil) -> RepoPresentation.Row {
         RepoPresentation.row(name: "git-mate", state: state, activity: activity, problem: problem)
+    }
+
+    /// The hint bar of a repo in `state`, as "keys label"; all its changes ticked unless `selected`
+    /// says otherwise, with a message.
+    private func hints(state: RepoState, selected: [Change]? = nil) -> [String] {
+        let ticked = selected ?? { if case .ready(let status) = state { status.changes } else { [] } }()
+        let hints = RepoPresentation.hints(
+            availability: {
+                RepoRules.availability($0, state: state, activity: nil, selected: ticked, message: "Update a")
+            },
+            commandReturn: RepoRules.commandReturn(state: state, activity: nil, selected: ticked, message: "Update a"))
+        return hints.map { "\($0.keys.joined()) \($0.label)" }
+    }
+
+    private func hints(_ status: RepoStatus, selected: [Change]? = nil) -> [String] {
+        hints(state: .ready(status), selected: selected)
     }
 
     private func status(

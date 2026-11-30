@@ -98,11 +98,40 @@ final class GitSandbox {
 
     /// Ports with the real runner, keeping `repos.json` in `data`. The login shell can't be
     /// read (`/bin/false`), so git runs with `TestGit.environment`.
-    func ports(runner: ProcessRunner = POSIXProcessRunner()) -> AppModel.Ports {
+    func ports(
+        runner: ProcessRunner = POSIXProcessRunner(), clock: Clock = SystemClock(),
+        scheduler: Scheduler = SystemScheduler()
+    ) -> AppModel.Ports {
         AppModel.Ports(
             runner: runner, dataFolder: URL(fileURLWithPath: temp.at("data")),
             cacheFolder: URL(fileURLWithPath: temp.at("cache")), environment: TestGit.environment(home: home),
-            home: home, loginShell: "/bin/false")
+            home: home, loginShell: "/bin/false", clock: clock, scheduler: scheduler)
+    }
+
+    /// Lists `repos` in `repos.json`, as fetched by the user once (§5.2), so automatic fetches
+    /// run on them: for a model started afterwards.
+    func listFetched(_ repos: [String]) {
+        _ = ReposFile(folder: URL(fileURLWithPath: temp.at("data"))).write(
+            repos.map { RepoEntry(path: $0, fetchedByUser: true) })
+    }
+
+    /// A bare remote, `remote.git`, holding main from the repo `upstream`, and `name` cloned from
+    /// it. New commits pushed from `upstream` are what a fetch brings.
+    func cloned(_ name: String) -> (upstream: String, repo: String) {
+        let upstream = repo("upstream")
+        git(["init", "-q", "--bare", "-b", "main", temp.at("remote.git")], in: temp.path)
+        git(["remote", "add", "origin", temp.at("remote.git")], in: upstream)
+        git(["push", "-q", "-u", "origin", "main"], in: upstream)
+        git(["clone", "-q", temp.at("remote.git"), name], in: temp.path)
+        return (upstream, temp.at(name))
+    }
+
+    /// Commits `text` to `file` in `repo`, and pushes it when the repo is `upstream`.
+    func commit(_ file: String, _ text: String, in repo: String, push: Bool = false) {
+        try! Data(text.utf8).write(to: URL(fileURLWithPath: repo + "/" + file))
+        git(["add", file], in: repo)
+        git(["commit", "-q", "-m", "Change \(file)"], in: repo)
+        if push { git(["push", "-q"], in: repo) }
     }
 }
 

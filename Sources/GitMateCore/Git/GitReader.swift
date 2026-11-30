@@ -67,9 +67,11 @@ struct GitReader: Sendable {
         }
         guard let gitDir else { return Refreshed(state: .missing, gitDir: nil) }
 
-        let config = await git(RepoConfig.listArguments, in: repo)
-        guard config.succeeded else { return Refreshed(state: failed(config), gitDir: gitDir) }
-        let extras = RepoConfig.extraLines(Array(config.stdout))
+        let extras: [String]
+        switch await extraConfig(repo) {
+        case .success(let lines): extras = lines
+        case .failure(let failure): return Refreshed(state: failed(failure.result), gitDir: gitDir)
+        }
         if !extras.isEmpty && extras != allowed {
             return Refreshed(
                 state: .needsApproval(extras.map { Visible.text($0) }), gitDir: gitDir, extraConfig: extras)
@@ -110,12 +112,41 @@ struct GitReader: Sendable {
         return sizes
     }
 
-    /// A background read in `directory`.
-    private func git(_ arguments: [String], in directory: String) async -> GitResult {
+    /// An automatic fetch (§5.2), with the background flags of §4.4: it writes only
+    /// remote-tracking refs, and deletes nothing. A global `fetch.prune` with `fetch.pruneTags`
+    /// would delete tags that exist only here and fetch the remote's tags despite `--no-tags`:
+    /// `--no-prune --no-prune-tags` stop both (Scan B1). The repo's config is checked first; nil when it has lines the user
+    /// hasn't allowed (or can't be read), and nothing was fetched.
+    @concurrent
+    func fetch(_ repo: String, allowed: [String]) async -> GitResult? {
+        guard case .success(let extras) = await extraConfig(repo), extras.isEmpty || extras == allowed else {
+            return nil
+        }
+        return await git(
+            RepoConfig.backgroundOverrides + [
+                "fetch", "--quiet", "--no-auto-maintenance", "--no-tags", "--no-prune", "--no-prune-tags",
+                "--no-recurse-submodules", "--no-write-fetch-head",
+            ], in: repo, timeout: GitActions.fetchTimeout)
+    }
+
+    /// A config read that failed.
+    private struct ConfigFailure: Error {
+        let result: GitResult
+    }
+
+    /// The repo's own config lines outside the allowlist (§4.4), as git has them.
+    private func extraConfig(_ repo: String) async -> Result<[String], ConfigFailure> {
+        let config = await git(RepoConfig.listArguments, in: repo)
+        guard config.succeeded else { return .failure(ConfigFailure(result: config)) }
+        return .success(RepoConfig.extraLines(Array(config.stdout)))
+    }
+
+    /// A background command in `directory`.
+    private func git(_ arguments: [String], in directory: String, timeout: Duration = readTimeout) async -> GitResult {
         await runner.run(
             GitRequest(
                 executable: setup.git, arguments: arguments, directory: directory,
-                environment: setup.environment(background: true), timeout: Self.readTimeout, background: true))
+                environment: setup.environment(background: true), timeout: timeout, background: true))
     }
 
     /// A status read that failed: git's words, or GitMate's when git was stopped.

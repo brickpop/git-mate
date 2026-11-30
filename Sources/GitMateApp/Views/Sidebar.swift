@@ -125,6 +125,8 @@ private struct RepoMenu: View {
             .disabled(!commands.hasFolder(item))
         Button(Strings.Menu.openInTerminal) { commands.openInTerminal(item) }
             .disabled(!commands.hasFolder(item))
+        Button(Strings.Menu.fetch) { item.fetch() }
+            .disabled(item.availability(.fetch) != .enabled)
         Divider()
         Button(Strings.Menu.removeRepo) { commands.remove(item) }
     }

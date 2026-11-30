@@ -17,4 +17,8 @@ enum Symbols {
     /// The list of repos can't be read.
     static let listProblem = "list.bullet.rectangle"
     static let terminal = "terminal"
+    /// Fetch, in the header and the toolbar.
+    static let fetch = "arrow.clockwise"
+    /// The Offline pill.
+    static let offline = "wifi.slash"
 }

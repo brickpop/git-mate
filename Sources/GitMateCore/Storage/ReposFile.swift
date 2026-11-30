@@ -20,6 +20,9 @@ struct RepoEntry: Codable, Equatable, Sendable {
     var path: String
     /// The extra config lines the user allowed (§4.4), sorted. Left out when there are none.
     var allowedConfig: [String]?
+    /// The user fetched, pulled or pushed it once: automatic fetches may contact its remote
+    /// (§5.2). Left out until then; missing means false.
+    var fetchedByUser: Bool?
 }
 
 /// `repos.json`: `{ "version": 1, "repos": [...] }`, in the sidebar's order (§7), read and written

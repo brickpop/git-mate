@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Folders dropped on the Dock icon to launch GitMate, which arrive before the model exists.
     private var pendingFolders: [URL] = []
     private var keyObserver: NSObjectProtocol?
+    private var network: NetworkMonitor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(view: self)
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             { model.attentionCount },
             apply: { count in NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil })
         model.start()
+        network = NetworkMonitor(model: model)
         showWindow()
         NSApp.activate()
         commands.add(pendingFolders)
@@ -74,6 +76,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         commands?.selected?.push()
     }
 
+    /// ⇧⌘P: pull, fast-forward only.
+    @objc func pull(_ sender: Any?) {
+        commands?.selected?.pull()
+    }
+
+    /// Merge the upstream into a diverged branch with a clean tree.
+    @objc func merge(_ sender: Any?) {
+        commands?.selected?.merge()
+    }
+
+    /// ⌘R: fetch this repo now.
+    @objc func fetch(_ sender: Any?) {
+        commands?.selected?.fetch()
+    }
+
+    /// ⌥⌘R: fetch every repo now.
+    @objc func fetchAll(_ sender: Any?) {
+        commands?.model.fetchAll()
+    }
+
     /// ⌘1–⌘9: the item's tag is the repo's place in the list.
     @objc func goToRepo(_ sender: NSMenuItem) {
         guard let commands, commands.model.repos.indices.contains(sender.tag) else { return }
@@ -100,6 +122,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let item = commands.selected else { return false }
             menuItem.title = RepoPresentation.pushMenuTitle(item.state)
             return item.availability(.push) == .enabled
+        case #selector(pull(_:)):
+            return commands.selected?.availability(.pull) == .enabled
+        case #selector(merge(_:)):
+            return commands.selected?.availability(.merge) == .enabled
+        case #selector(fetch(_:)):
+            return commands.selected?.availability(.fetch) == .enabled
+        case #selector(fetchAll(_:)):
+            return !model.repos.isEmpty && model.gitProblem == nil && model.loadError == nil
         default:
             return true
         }
@@ -111,8 +141,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         MainMenu.updateGoToItems(in: menu, names: commands?.model.repos.map(\.name) ?? [])
     }
 
-    /// The real git, `~/Library/Application Support/GitMate` and `~/Library/Caches/GitMate`. A debug build started with
-    /// GITMATE_FIXTURES=1 shows the core's fixtures instead: one repo in each state, on a fake git.
+    /// The real git, `~/Library/Application Support/GitMate` and `~/Library/Caches/GitMate`, and
+    /// the core's own system clock and scheduler (the defaults), which run the 5-minute fetches
+    /// with the window closed too. A debug build started with GITMATE_FIXTURES=1 shows the core's
+    /// fixtures instead: one repo in each state, on a fake git.
     private static func ports() -> AppModel.Ports {
         #if DEBUG
             if ProcessInfo.processInfo.environment["GITMATE_FIXTURES"] == "1" { return Fixture.ports() }

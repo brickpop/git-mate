@@ -55,14 +55,23 @@ private struct RepoSplitView: View {
                     Spacer()
                 }
                 HintBar(
-                    hints: selected.map {
-                        RepoPresentation.hints(commit: $0.availability(.commit), commandReturn: $0.commandReturn)
+                    hints: selected.map { item in
+                        RepoPresentation.hints(
+                            availability: { item.availability($0) }, commandReturn: item.commandReturn)
                     } ?? Strings.Hints.repo,
-                    notice: model.notice, reason: commands.selection.reason)
+                    notice: model.notice, reason: commands.selection.reason, model: model)
             }
         }
         .navigationTitle(selected?.name ?? Strings.appName)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.fetchAll()
+                } label: {
+                    Label(Strings.Menu.fetchAll, systemImage: Symbols.fetch)
+                }
+                .help(Strings.Menu.fetchAll)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: commands.addWithPicker) {
                     Label(Strings.Actions.addRepo, systemImage: Symbols.add)
@@ -100,7 +109,7 @@ private struct WelcomeView: View {
                 commands.add(providers)
                 return true
             }
-            HintBar(hints: Strings.Hints.welcome, notice: commands.model.notice)
+            HintBar(hints: Strings.Hints.welcome, notice: commands.model.notice, model: commands.model)
         }
     }
 }

@@ -28,7 +28,15 @@ public struct GitSetup: Equatable, Sendable {
         result["GIT_TERMINAL_PROMPT"] = "0"
         result["GIT_EDITOR"] = ":"
         result["GIT_PAGER"] = "cat"
-        if background { result["GIT_OPTIONAL_LOCKS"] = "0" }
+        if background {
+            result["GIT_OPTIONAL_LOCKS"] = "0"
+            // No credential window for work the user didn't start (lead, §4.2): Git Credential
+            // Manager and ssh fail instead of asking. Git's own askpass is off in
+            // `RepoConfig.backgroundOverrides`.
+            result["GCM_INTERACTIVE"] = "never"
+            result["SSH_ASKPASS_REQUIRE"] = "never"
+            result["SSH_ASKPASS"] = ""
+        }
         return result
     }
 

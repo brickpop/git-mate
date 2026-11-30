@@ -16,11 +16,16 @@ public final class AppModel {
         public let environment: [String: String]
         public let home: String
         public let loginShell: String
+        /// The time, for the fetch rules (§5.2).
+        public let clock: Clock
+        /// The automatic fetch every 5 minutes, also with the window closed (§5.2).
+        public let scheduler: Scheduler
 
         public init(
             runner: ProcessRunner, dataFolder: URL?, cacheFolder: URL,
             environment: [String: String] = ProcessInfo.processInfo.environment,
-            home: String = NSHomeDirectory(), loginShell: String = ShellEnvironment.loginShell
+            home: String = NSHomeDirectory(), loginShell: String = ShellEnvironment.loginShell,
+            clock: Clock = SystemClock(), scheduler: Scheduler = SystemScheduler()
         ) {
             self.runner = runner
             self.dataFolder = dataFolder
@@ -28,6 +33,8 @@ public final class AppModel {
             self.environment = environment
             self.home = home
             self.loginShell = loginShell
+            self.clock = clock
+            self.scheduler = scheduler
         }
     }
 
@@ -42,10 +49,21 @@ public final class AppModel {
     /// footer's toast (§3.2). Each one has a new `id`, so the same text twice shows twice.
     public private(set) var notice: Notice?
 
+    /// The Mac is offline (`networkChanged`): no automatic fetches, and no fetch problems (§5.2).
+    public private(set) var isOffline = false
+
     /// How many repos need attention (§5.11), for the Dock badge.
     public var attentionCount: Int { repos.filter(\.needsAttention).count }
 
+    /// Smart fetch (§5.2): a round every 5 minutes; on focus and when going online, only repos
+    /// fetched longer than 60 s ago; after an automatic fetch fails, that repo waits 30 minutes.
+    static let fetchInterval: TimeInterval = 5 * 60
+    static let fetchAge: TimeInterval = 60
+    static let fetchPause: TimeInterval = 30 * 60
+
     private let ports: Ports
+    /// The next automatic fetch round.
+    private var fetchRound: ScheduledWork?
     private let file: ReposFile
     private let slots = BackgroundSlots()
     /// Git and its environment, once found.
@@ -63,10 +81,11 @@ public final class AppModel {
         file = ReposFile(folder: ports.dataFolder)
     }
 
-    /// Loads `repos.json`, finds git, then reads every repo. Called at launch.
+    /// Loads `repos.json`, finds git, then reads and fetches every repo. Called at launch.
     public func start() {
         loadList()
         findGitThenRefresh()
+        scheduleFetchRound()
     }
 
     /// Try Again, after a `loadError`: reads `repos.json` again, and the repos with it.
@@ -76,14 +95,31 @@ public final class AppModel {
         refreshAll()
     }
 
-    /// The window became key: reads every repo again (§5.1), or, while git can't be used,
-    /// looks for it again.
+    /// The window became key: reads every repo again (§5.1) and fetches those due (§5.2), or,
+    /// while git can't be used, looks for it again.
     public func windowBecameKey() {
         if gitProblem != nil {
             findGitThenRefresh()
         } else {
             refreshAll()
+            fetchDue()
         }
+    }
+
+    /// The network came or went (the app watches it). Offline, nothing is fetched by itself and
+    /// fetch problems go away; back online, the repos due are fetched (§5.2).
+    public func networkChanged(online: Bool) {
+        isOffline = !online
+        if online {
+            fetchDue()
+        } else {
+            for repo in repos { repo.forgetFetchProblem() }
+        }
+    }
+
+    /// Fetch All (⌥⌘R): fetches every repo now, as if the user pressed ⌘R on each.
+    public func fetchAll() {
+        for repo in repos { repo.fetch() }
     }
 
     /// Adds the repos `folders` are in, at `index` (the end when nil), in order (§8). Returns
@@ -175,7 +211,9 @@ public final class AppModel {
     func save() {
         guard canSave else { return }
         let entries = repos.map {
-            RepoEntry(path: $0.id.path, allowedConfig: $0.allowedConfig.isEmpty ? nil : $0.allowedConfig)
+            RepoEntry(
+                path: $0.id.path, allowedConfig: $0.allowedConfig.isEmpty ? nil : $0.allowedConfig,
+                fetchedByUser: $0.fetchedByUser ? true : nil)
         }
         if let failure = file.write(entries) { tell(failure) }
     }
@@ -184,6 +222,9 @@ public final class AppModel {
     var actions: GitActions? {
         reader.map { GitActions(runner: $0.runner, setup: $0.setup, cacheFolder: ports.cacheFolder) }
     }
+
+    /// The time, for the fetch rules.
+    var clock: Clock { ports.clock }
 
     /// The repo selected in the window: the only one whose change sizes are read (§5.10).
     private(set) var selectedID: RepoID?
@@ -210,7 +251,9 @@ public final class AppModel {
             loadError = nil
             var seen = Set<String>()
             repos = entries.filter { seen.insert($0.path).inserted }.map {
-                makeItem(RepoID(path: $0.path), allowedConfig: $0.allowedConfig ?? [])
+                makeItem(
+                    RepoID(path: $0.path), allowedConfig: $0.allowedConfig ?? [],
+                    fetchedByUser: $0.fetchedByUser ?? false)
             }
             updateNames()
         case .failure(let problem):
@@ -239,6 +282,7 @@ public final class AppModel {
             }
             findingGit = false
             refreshAll()
+            fetchDue()
         }
     }
 
@@ -283,13 +327,32 @@ public final class AppModel {
         for repo in repos { repo.refresh() }
     }
 
-    private func makeItem(_ id: RepoID, allowedConfig: [String]) -> RepoItem {
-        let item = RepoItem(id: id, allowedConfig: allowedConfig, slots: slots)
+    /// Queues an automatic fetch of each repo that is due, unless offline (§5.2).
+    private func fetchDue() {
+        guard reader != nil, !isOffline else { return }
+        for repo in repos { repo.fetchIfDue(now: clock.now) }
+    }
+
+    /// Every 5 minutes, also with the window closed: reads every repo, and fetches those due.
+    private func scheduleFetchRound() {
+        fetchRound?.cancel()
+        fetchRound = ports.scheduler.schedule(at: clock.now.addingTimeInterval(Self.fetchInterval)) { [weak self] in
+            guard let self else { return }
+            self.refreshAll()
+            self.fetchDue()
+            self.scheduleFetchRound()
+        }
+    }
+
+    /// A repo for the list. A new or relocated one isn't `fetchedByUser` (§5.2).
+    private func makeItem(_ id: RepoID, allowedConfig: [String], fetchedByUser: Bool = false) -> RepoItem {
+        let item = RepoItem(id: id, allowedConfig: allowedConfig, fetchedByUser: fetchedByUser, slots: slots)
         item.model = self
         return item
     }
 
     /// After repos were added, replaced or removed: names, file, and a first read of new ones.
+    /// New ones aren't fetched: their remote is contacted only once the user fetches (§5.2).
     private func listChanged() {
         updateNames()
         save()

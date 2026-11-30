@@ -87,6 +87,8 @@ enum HUDStyle {
 
     enum Header {
         static let titleSize: CGFloat = 18
+        /// The Fetch icon button, and its spinner.
+        static let iconButton: CGFloat = 20
         static let padding: CGFloat = 16
         static let gap: CGFloat = 12
     }
@@ -129,6 +131,14 @@ enum HUDStyle {
         static let keyGap: CGFloat = 4
         /// How long a toast stays in place of the hints.
         static let toastSeconds = 2.6
+    }
+
+    /// The footer's status pills (HeadsUp's).
+    enum Pill {
+        static let height: CGFloat = 22
+        static let padding: CGFloat = 8
+        static let gap: CGFloat = 8
+        static let iconGap: CGFloat = 4
     }
 
     enum Notice {

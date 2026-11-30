@@ -30,13 +30,22 @@ import Testing
         #expect(cleaned["PATH"] == "/usr/bin:/opt/homebrew/bin")
     }
 
-    @Test func everyRunAddsNoPromptNoEditorNoPagerAndBackgroundNoLocks() {
-        let setup = GitSetup(git: "/usr/bin/git", environment: ["PATH": "/usr/bin", "GIT_TERMINAL_PROMPT": "1"])
+    @Test func everyRunAddsNoPromptNoEditorNoPagerAndBackgroundNoLocksNoCredentialWindow() {
+        let setup = GitSetup(
+            git: "/usr/bin/git",
+            environment: ["PATH": "/usr/bin", "GIT_TERMINAL_PROMPT": "1", "SSH_ASKPASS": "/opt/askpass"])
+        // The user's own actions may ask for credentials, as in a terminal.
         #expect(
             setup.environment(background: false) == [
                 "PATH": "/usr/bin", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": ":", "GIT_PAGER": "cat",
+                "SSH_ASKPASS": "/opt/askpass",
             ])
-        #expect(setup.environment(background: true)["GIT_OPTIONAL_LOCKS"] == "0")
+        #expect(
+            setup.environment(background: true) == [
+                "PATH": "/usr/bin", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": ":", "GIT_PAGER": "cat",
+                "GIT_OPTIONAL_LOCKS": "0", "GCM_INTERACTIVE": "never", "SSH_ASKPASS_REQUIRE": "never",
+                "SSH_ASKPASS": "",
+            ])
     }
 
     @Test func versions() {

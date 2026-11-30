@@ -333,6 +333,9 @@ import Testing
         #expect(push.arguments == ["push", "-u", "--end-of-options", "origin", "HEAD"])
         // A user action: the repo's own hooks and config apply, and it may take locks.
         #expect(!push.background && push.environment["GIT_OPTIONAL_LOCKS"] == nil)
+        // It may ask for credentials, as in a terminal: none of the background's refusals (§4.2).
+        #expect(push.environment["GCM_INTERACTIVE"] == nil && push.environment["SSH_ASKPASS_REQUIRE"] == nil)
+        #expect(!push.arguments.contains("core.askPass=") && !push.arguments.contains("credential.interactive=false"))
     }
 
     @Test func withoutOriginNothingRuns() async throws {
@@ -355,13 +358,13 @@ import Testing
 
     @Test func aRejectedPushFetchesAtOnceSoTheRepoShowsDiverged() async throws {
         let (remote, repo) = try clone()
-        // Someone else pushed meanwhile.
+        let (model, item) = try await open(repo)
+        // Someone else pushed since GitMate last fetched.
         let other = box.temp.at("other")
         box.git(["clone", "-q", remote, other], in: box.temp.path)
         box.git(["commit", "-q", "--allow-empty", "-m", "Theirs"], in: other)
         box.git(["push", "-q"], in: other)
-        let (model, item) = try await open(repo)
-        #expect(status(item)?.upstream?.behind == 0)  // not fetched yet
+        #expect(status(item)?.upstream?.behind == 0)
         item.push()
         await model.idle()
         #expect(item.problem?.action == .push)

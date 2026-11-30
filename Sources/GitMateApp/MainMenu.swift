@@ -48,6 +48,13 @@ enum MainMenu {
         let repository = NSMenu(title: Strings.Menu.repository)
         repository.addItem(item(Strings.Menu.commit, #selector(AppDelegate.commitOrPush(_:)), "\r"))
         repository.addItem(item(Strings.Menu.push, #selector(AppDelegate.push(_:)), "p"))
+        repository.addItem(item(Strings.Menu.pull, #selector(AppDelegate.pull(_:)), "P"))
+        repository.addItem(item(Strings.Menu.merge, #selector(AppDelegate.merge(_:)), ""))
+        repository.addItem(.separator())
+        repository.addItem(item(Strings.Menu.fetch, #selector(AppDelegate.fetch(_:)), "r"))
+        let fetchAll = item(Strings.Menu.fetchAll, #selector(AppDelegate.fetchAll(_:)), "r")
+        fetchAll.keyEquivalentModifierMask = [.command, .option]
+        repository.addItem(fetchAll)
         repository.addItem(.separator())
         repository.addItem(item(Strings.Menu.openInTerminal, #selector(AppDelegate.openInTerminal(_:)), "t"))
         repository.addItem(item(Strings.Menu.showInFinder, #selector(AppDelegate.showInFinder(_:)), "R"))

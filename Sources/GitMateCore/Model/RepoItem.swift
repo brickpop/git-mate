@@ -8,8 +8,13 @@ public final class RepoItem {
     /// The folder name, with its parent folder's name in front when two repos share it.
     public internal(set) var name: String
     public private(set) var state: RepoState = .loading
-    /// What runs now; nil when idle.
+    /// What runs now; nil when idle. An automatic fetch shows as `.fetch`.
     public private(set) var activity: RepoAction?
+    /// When a fetch last worked, in this run of the app (§5.2).
+    public private(set) var lastFetch: Date?
+    /// The user fetched, pulled or pushed this repo once (§5.2). Until then GitMate never
+    /// contacts its remote by itself: the header says "Not fetched yet". Saved in `repos.json`.
+    public private(set) var fetchedByUser: Bool
     /// The last action that failed (§3.2).
     public private(set) var problem: Problem?
     /// The commit message being written (§3.3).
@@ -24,6 +29,10 @@ public final class RepoItem {
     private var extraConfig: [String] = []
     /// Where its git dir is, once found. In memory only.
     private var gitDir: String?
+    /// After an automatic fetch failed, automatic fetches wait until then (§5.2).
+    private var fetchPausedUntil: Date?
+    /// An automatic fetch is waiting or running: another would only repeat it.
+    private var fetchQueued = false
     /// The secret-looking paths already seen, so each starts unticked only once (§3.3).
     private var seenSecrets: Set<String> = []
     /// The sizes of its changes, for the default message; read only while it is selected (§5.10).
@@ -32,10 +41,11 @@ public final class RepoItem {
     /// The model, for what needs the whole list: saving it, and git itself.
     weak var model: AppModel?
 
-    init(id: RepoID, allowedConfig: [String], slots: BackgroundSlots) {
+    init(id: RepoID, allowedConfig: [String], fetchedByUser: Bool, slots: BackgroundSlots) {
         self.id = id
         name = Visible.text((id.path as NSString).lastPathComponent)
         self.allowedConfig = allowedConfig
+        self.fetchedByUser = fetchedByUser
         queue = RepoQueue(slots: slots)
     }
 
@@ -101,7 +111,7 @@ public final class RepoItem {
         draft = Draft(text: text, isDefault: false)
     }
 
-    // MARK: Actions (§5.5, §5.6)
+    // MARK: Actions (§5.2–§5.6)
 
     /// Commits the ticked files with the message (§5.5). Returns false, keeping the message, when
     /// it isn't offered or git refused (a hook, signing); `problem` then says why.
@@ -130,19 +140,116 @@ public final class RepoItem {
             case .branch(let branch) = status.head
         else { return }
         let upstream = status.upstream.flatMap { $0.gone ? nil : $0 }
-        start(.push) { [id] in
+        start(.push) { [weak self, id] in
             let problem = await actions.push(id.path, publish: upstream == nil)
-            if problem != nil { await actions.fetch(id.path) }
+            if problem != nil, await actions.fetch(id.path) == nil { self?.fetched(byUser: true) }
             return problem
         } then: { [weak self] worked in
             guard worked else { return }
+            self?.contactedByUser()
             self?.model?.tell(
                 upstream.map { Strings.Done.pushed($0.ahead, to: Visible.text($0.name)) }
                     ?? Strings.Done.published(Visible.text(branch)))
         }
     }
 
+    /// Fetch (⌘R), now, whenever the last one was (§5.2). It also ends a pause after a failed
+    /// automatic fetch. Offline, a failed fetch sets no `problem`.
+    public func fetch() {
+        guard availability(.fetch) == .enabled, let actions = model?.actions else { return }
+        fetchPausedUntil = nil
+        start(.fetch) { [weak self, id] in
+            let problem = await actions.fetch(id.path)
+            guard let self else { return problem }
+            if problem == nil { self.fetched(byUser: true) }
+            return self.model?.isOffline == true ? nil : problem
+        }
+    }
+
+    /// Pull (⇧⌘P): a fetch, then a fast-forward (§5.3).
+    public func pull() {
+        guard availability(.pull) == .enabled, let actions = model?.actions else { return }
+        start(.pull) { [weak self, id] in
+            let problem = await actions.pull(id.path)
+            if problem == nil { self?.fetched(byUser: true) }
+            return problem
+        }
+    }
+
+    /// Merge: merges the upstream into a clean tree; on conflicts, nothing changes (§5.4).
+    public func merge() {
+        guard availability(.merge) == .enabled, let actions = model?.actions, case .ready(let status) = state,
+            let upstream = status.upstream
+        else { return }
+        let name = Visible.text(upstream.name)
+        start(.merge) { [id] in await actions.merge(id.path, upstream: name) }
+    }
+
     // MARK: Inside the core
+
+    /// Queues an automatic fetch (§5.2) unless the user never fetched this repo, one is waiting
+    /// or running, one ran less than
+    /// `AppModel.fetchAge` ago, or fetches are paused after a failure. It runs in the background:
+    /// it waits behind user actions, a user action cancels it, and it runs only on a repo whose
+    /// status was read.
+    func fetchIfDue(now: Date) {
+        if !fetchedByUser || fetchQueued { return }
+        if let fetchPausedUntil, now < fetchPausedUntil { return }
+        if let lastFetch, now.timeIntervalSince(lastFetch) < AppModel.fetchAge { return }
+        fetchQueued = true
+        queue.add(.fetch, user: false, interruptible: true) { [weak self] in
+            defer { self?.fetchQueued = false }
+            guard let self, let model = self.model, let reader = model.reader, case .ready = self.state else { return }
+            self.began(.fetch)
+            let result = await reader.fetch(self.id.path, allowed: self.allowedConfig)
+            self.ended(.fetch)
+            // A user action came first: the next round tries again.
+            if result?.ending == .cancelled { return }
+            if let result {
+                if result.succeeded {
+                    self.fetched(byUser: false)
+                    if self.problem?.action == .fetch { self.problem = nil }
+                } else if !model.isOffline {
+                    self.fetchPausedUntil = model.clock.now.addingTimeInterval(AppModel.fetchPause)
+                    // A problem from the user's own action stays until they act again.
+                    if self.problem == nil || self.problem?.action == .fetch {
+                        self.problem = Problem(action: .fetch, result: result)
+                    }
+                }
+            }
+            // Read again: the upstream moved, or the config changed and now needs approval.
+            self.refresh()
+        }
+    }
+
+    /// Going offline: a fetch problem is no longer shown (§3.2).
+    func forgetFetchProblem() {
+        if problem?.action == .fetch { problem = nil }
+    }
+
+    /// A fetch worked; `byUser` when the user started it.
+    private func fetched(byUser: Bool) {
+        if let model { lastFetch = model.clock.now }
+        if byUser { contactedByUser() }
+    }
+
+    /// The user's own fetch, pull or push worked: from now on, automatic fetches may contact the
+    /// remote (§5.2). Saved at once.
+    private func contactedByUser() {
+        guard !fetchedByUser else { return }
+        fetchedByUser = true
+        model?.save()
+    }
+
+    /// `action` starts to run: it shows in `activity`, unless another action already does.
+    private func began(_ action: RepoAction) {
+        if activity == nil { activity = action }
+    }
+
+    /// `action` is over: it leaves `activity`, unless another action shows there now.
+    private func ended(_ action: RepoAction) {
+        if activity == action { activity = nil }
+    }
 
     /// Reads the repo again, in the background (§5.1), then, while it is selected, the sizes of
     /// its changes, in the same job, so they always match the status just read. A refresh
@@ -177,19 +284,21 @@ public final class RepoItem {
         draft.text = CommitMessage.standard(for: selectedChanges, sizes: sizes)
     }
 
-    /// Queues a user action ahead of background work. `activity` is set at once, so a second
-    /// ⌘↩ while a hook runs does nothing. `problem` is cleared now and set if `work` fails; then
-    /// `then` gets whether it worked, and the repo is read again.
+    /// Queues a user action ahead of background work. A mutating action shows in `activity` at
+    /// once, so a second ⌘↩ while a hook runs does nothing; a fetch only when nothing else shows
+    /// there. `problem` is cleared now and set if `work` fails; then `then` gets whether it
+    /// worked, and the repo is read again.
     private func start(
         _ action: RepoAction, _ work: @escaping @MainActor () async -> Problem?,
-        then: @escaping @MainActor (Bool) -> Void
+        then: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         problem = nil
-        activity = action
+        if action.isMutating { activity = action } else { began(action) }
         queue.add(.action(action), user: true) { [weak self] in
+            self?.began(action)
             let failure = await work()
             guard let self else { return }
-            self.activity = nil
+            self.ended(action)
             self.problem = failure
             then(failure == nil)
             self.refresh()

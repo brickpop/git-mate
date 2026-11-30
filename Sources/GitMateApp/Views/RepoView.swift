@@ -49,7 +49,8 @@ struct RepoView: View {
 private enum FocusTarget {
     /// The message field: there are changes and commit is offered.
     case message
-    /// The view's primary button: Push (when ⌘↩ pushes) or Locate….
+    /// The view's primary button: Push (when ⌘↩ pushes), Pull with nothing to commit, or
+    /// Locate…. Merge and Allow are never focused for the user, so a stray Space can't press them.
     case primaryButton
     /// Nothing in the view: focus stays in the sidebar.
     case sidebar
@@ -67,8 +68,10 @@ private func focusTarget(_ item: RepoItem) -> FocusTarget? {
     case .ready(let status):
         if !status.changes.isEmpty && item.availability(.commit) != .hidden {
             .message
+        } else if item.commandReturn == .push || pullIsPrimary(item, status) {
+            .primaryButton
         } else {
-            item.commandReturn == .push ? .primaryButton : .sidebar
+            .sidebar
         }
     }
 }
@@ -99,7 +102,15 @@ private struct RequestedFocus: ViewModifier {
     }
 }
 
-/// The repo's name and folder on the left; its branch and ahead/behind on the right.
+/// Pull is the view's primary button when it is offered and there is nothing to commit (layout
+/// §(c)); with changes, Commit is.
+@MainActor
+private func pullIsPrimary(_ item: RepoItem, _ status: RepoStatus) -> Bool {
+    status.changes.isEmpty && item.availability(.pull) == .enabled
+}
+
+/// The repo's name and folder on the left; its branch, ahead/behind and Fetch on the right, with
+/// when it last fetched below.
 private struct RepoHeader: View {
     let item: RepoItem
 
@@ -131,11 +142,48 @@ private struct RepoHeader: View {
                                     "\(Strings.Sidebar.toPush(upstream.ahead)), \(Strings.Sidebar.toPull(upstream.behind))"
                                 )
                         }
+                        FetchButton(item: item)
+                    }
+                    // Redrawn each minute, so "2 min ago" moves on by itself.
+                    TimelineView(.everyMinute) { context in
+                        if let line = RepoPresentation.fetchedLine(
+                            lastFetch: item.lastFetch, fetchedByUser: item.fetchedByUser, now: context.date)
+                        {
+                            Text(line)
+                                .font(.system(size: HUDStyle.secondarySize))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         }
         .padding(HUDStyle.Header.padding)
+    }
+}
+
+/// Fetch this repo (⌘R), as an icon button; a small spinner while it fetches.
+private struct FetchButton: View {
+    let item: RepoItem
+
+    var body: some View {
+        if item.activity == .fetch {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: HUDStyle.Header.iconButton, height: HUDStyle.Header.iconButton)
+                .accessibilityLabel(Strings.Activity.running(.fetch))
+        } else {
+            let fetch = item.availability(.fetch)
+            Button {
+                item.fetch()
+            } label: {
+                Image(systemName: Symbols.fetch)
+                    .frame(width: HUDStyle.Header.iconButton, height: HUDStyle.Header.iconButton)
+            }
+            .buttonStyle(.borderless)
+            .disabled(fetch != .enabled)
+            .help(fetch.reason ?? Strings.Menu.fetch)
+            .accessibilityLabel(Strings.Menu.fetch)
+        }
     }
 }
 
@@ -164,16 +212,41 @@ private struct ReadyView: View {
         if let problem = item.problem {
             ProblemNotice(text: RepoPresentation.problemLine(problem), details: problem.details) {
                 if problem.offersTerminal { OpenInTerminalButton(item: item, commands: commands) }
+                if problem.action == .fetch {
+                    Button(Strings.Fetch.tryAgain) { item.fetch() }
+                        .buttonStyle(.hud(.secondary))
+                        .disabled(item.availability(.fetch) != .enabled)
+                }
             }
         }
         if let notice = RepoPresentation.syncNotice(status) {
             if notice.isDiverged {
-                // With tracked changes, merge's reason says what to do first.
-                NoticeBar(tone: .warning, text: notice.text, detail: item.availability(.merge).reason) {
+                // With tracked changes, merge's reason says what to do first, and Merge isn't shown.
+                let merge = item.availability(.merge)
+                NoticeBar(tone: .warning, text: notice.text, detail: merge.reason) {
                     OpenInTerminalButton(item: item, commands: commands)
+                    if merge == .enabled {
+                        // Primary only with nothing to commit (untracked files allow a merge), so
+                        // the view has one primary. Never focused for the user: a stray Space
+                        // would make a merge commit.
+                        ActionButton(title: Strings.Menu.merge, availability: merge, isPrimary: status.changes.isEmpty)
+                        {
+                            item.merge()
+                        }
+                    }
                 }
             } else {
-                NoticeBar(tone: .info, text: notice.text, detail: notice.detail) {}
+                let pull = item.availability(.pull)
+                let isPrimary = pullIsPrimary(item, status)
+                NoticeBar(tone: .info, text: notice.text, detail: notice.detail) {
+                    if pull != .hidden {
+                        ActionButton(
+                            title: Strings.Menu.pull, availability: pull, isPrimary: isPrimary,
+                            key: Strings.Hints.pull.keys.first
+                        ) { item.pull() }
+                        .takesRequestedFocus(commands.selection, if: isPrimary)
+                    }
+                }
             }
         }
         if let warning = item.warning {
@@ -222,7 +295,8 @@ private struct ActionRow: View {
                     let isPrimary = item.commandReturn == .push
                     ActionButton(
                         title: RepoPresentation.pushTitle(status, push), availability: push,
-                        isPrimary: isPrimary, action: { item.push() }
+                        isPrimary: isPrimary, key: isPrimary ? Strings.Hints.commandReturnKey : nil,
+                        action: { item.push() }
                     )
                     .takesRequestedFocus(commands.selection, if: isPrimary)
                 }
@@ -230,18 +304,20 @@ private struct ActionRow: View {
                     let ticks = RepoPresentation.ticks(selected: item.selectedChanges, changes: status.changes)
                     ActionButton(
                         title: RepoPresentation.commitTitle(selected: ticks.ticked, of: ticks.of), availability: commit,
-                        isPrimary: true, action: { commands.commit(item) })
+                        isPrimary: true, key: Strings.Hints.commandReturnKey, action: { commands.commit(item) })
                 }
             }
         }
     }
 }
 
-/// A button of the action row. The primary one is ⌘↩'s, and shows its keycap.
+/// A card button for one of the repo's actions, greyed out with its reason as a tooltip. `key`
+/// shows a keycap: ⌘↩ on the button ⌘↩ presses, ⇧⌘P on Pull.
 private struct ActionButton: View {
     let title: String
     let availability: Availability
     let isPrimary: Bool
+    var key: String?
     let action: @MainActor () -> Void
 
     var body: some View {
@@ -250,7 +326,7 @@ private struct ActionButton: View {
         } label: {
             HStack(spacing: HUDStyle.CardButton.gap) {
                 Text(title)
-                if isPrimary { Keycap(key: Strings.Hints.commandReturnKey) }
+                if let key { Keycap(key: key) }
             }
         }
         .buttonStyle(.hud(isPrimary ? .primary : .secondary))

@@ -5,7 +5,8 @@ import Foundation
 /// `Fixture.ports(_:)` makes a folder for each fixture (a work tree with a `.git` folder, and the
 /// file git leaves for an operation in progress) under a new temporary folder, lists them in a
 /// `repos.json` there, and answers git from canned output. `.missing` gets no folder, and
-/// `.loading` never answers its status.
+/// `.loading` never answers its status. Pull and Merge work on `.behind` and `.diverged` (the
+/// status stays as it was). Offline isn't a fixture: call `model.networkChanged(online: false)`.
 ///
 ///     let model = AppModel(ports: Fixture.ports())
 ///     model.start()
@@ -18,6 +19,16 @@ public enum Fixture: String, CaseIterable, Sendable {
     case pushRejected
     /// No upstream and no remote named origin: Publish says so.
     case noOrigin
+    /// A fetch that never ends, until a user action cancels it: the spinner.
+    case fetching
+    /// Every fetch fails: the credentials were refused.
+    case fetchFails
+    /// Behind, with a local change that the pull would overwrite: git refuses the pull.
+    case pullRefused
+    /// Diverged, and the merge would conflict: GitMate aborts it.
+    case mergeConflicts
+    /// Never fetched by the user: GitMate doesn't contact its remote until ⌘R.
+    case notFetched
 
     /// Ports with a fake git that answers for `fixtures`, which are listed in this order.
     public static func ports(_ fixtures: [Fixture] = allCases) -> AppModel.Ports {
@@ -33,7 +44,10 @@ public enum Fixture: String, CaseIterable, Sendable {
                 _ = FileManager.default.createFile(atPath: gitDir + "/" + marker, contents: Data())
             }
         }
-        let entries = fixtures.map { RepoEntry(path: realRoot + "/" + $0.rawValue) }
+        // Every fixture but `.notFetched` was fetched by the user once, so it fetches by itself.
+        let entries = fixtures.map {
+            RepoEntry(path: realRoot + "/" + $0.rawValue, fetchedByUser: $0 == .notFetched ? nil : true)
+        }
         _ = ReposFile(folder: data).write(entries)
         return AppModel.Ports(
             runner: runner(), dataFolder: data, cacheFolder: root.appendingPathComponent("cache"),
@@ -72,7 +86,38 @@ public enum Fixture: String, CaseIterable, Sendable {
             var config = Fixture.standardConfig
             if self == .needsApproval { config += ["local", "core.sshcommand\nssh -i ~/.ssh/work"] }
             return ok(config.joined(separator: "\0") + "\0")
-        case "add", "fetch":
+        case "add":
+            return ok("")
+        case "fetch":
+            switch self {
+            case .fetching:
+                try? await Task.sleep(for: .seconds(3600))
+                return GitResult(exit: .signal(15), ending: .cancelled)
+            case .fetchFails:
+                return GitResult(
+                    exit: .code(128),
+                    stderr: Data(
+                        ("remote: Invalid username or token.\n"
+                            + "fatal: Authentication failed for 'https://github.com/brickpop/git-mate.git/'\n").utf8))
+            default:
+                return ok("")
+            }
+        case "merge":
+            if self == .pullRefused && request.arguments.contains("--ff-only") {
+                return GitResult(
+                    exit: .code(1),
+                    stderr: Data(
+                        ("error: Your local changes to the following files would be overwritten by merge:\n"
+                            + "\tSources/App.swift\nPlease commit your changes or stash them before you merge.\n"
+                            + "Aborting\n").utf8))
+            }
+            if self == .mergeConflicts && request.arguments.contains("--no-edit") {
+                return GitResult(
+                    exit: .code(1),
+                    stdout: Data(
+                        ("Auto-merging Sources/App.swift\nCONFLICT (content): Merge conflict in Sources/App.swift\n"
+                            + "Automatic merge failed; fix conflicts and then commit the result.\n").utf8))
+            }
             return ok("")
         case "commit":
             guard self != .hookFails else {
@@ -93,6 +138,10 @@ public enum Fixture: String, CaseIterable, Sendable {
         case "remote":
             return ok(self == .noOrigin ? "upstream\n" : "origin\n")
         case "diff":
+            // The files a merge left conflicted.
+            if request.arguments.contains("--diff-filter=U") {
+                return ok(self == .mergeConflicts ? "Sources/App.swift\0README.md\0" : "")
+            }
             // The tracked changes of `.changes`, as `git diff --numstat -z HEAD` prints them.
             guard self == .changes else { return ok("") }
             let records = [
@@ -151,6 +200,9 @@ public enum Fixture: String, CaseIterable, Sendable {
         case .hookFails: return tracking(ahead: 0, behind: 0) + [modified, added]
         case .pushRejected: return tracking(ahead: 1, behind: 0)
         case .noOrigin: return branch
+        case .fetching, .fetchFails, .notFetched: return tracking(ahead: 0, behind: 0)
+        case .pullRefused: return tracking(ahead: 0, behind: 3) + [modified]
+        case .mergeConflicts: return tracking(ahead: 1, behind: 2)
         case .changes: return tracking(ahead: 0, behind: 0) + [modified, added, deleted] + renamed + [untracked]
         case .ahead: return tracking(ahead: 2, behind: 0)
         case .behind: return tracking(ahead: 0, behind: 3)

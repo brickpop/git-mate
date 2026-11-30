@@ -35,6 +35,10 @@ public enum Strings {
         public static let repository = "Repository"
         public static let commit = "Commit"
         public static let push = "Push"
+        public static let pull = "Pull"
+        public static let merge = "Merge"
+        public static let fetch = "Fetch"
+        public static let fetchAll = "Fetch All"
         public static let openInTerminal = "Open in Terminal"
         public static let showInFinder = "Show in Finder"
 
@@ -168,14 +172,13 @@ public enum Strings {
         public static let commandReturnKey = "⌘↩"
         public static let commit = Hint(keys: [commandReturnKey], label: "commit")
         public static let push = Hint(keys: [commandReturnKey], label: "push")
-        /// After ⌘↩, when it commits or pushes.
-        public static let repoActions = [
-            Hint(keys: ["⌘T"], label: "terminal"),
-            Hint(keys: ["⇧⌘R"], label: "Finder"),
-        ]
-        /// With nothing to commit or push.
-        public static let repo = repoActions + [Hint(keys: ["⌘O"], label: "add repo")]
-        public static let welcome = [Hint(keys: ["⌘O"], label: "add repo")]
+        public static let pull = Hint(keys: ["⇧⌘P"], label: "pull")
+        public static let fetch = Hint(keys: ["⌘R"], label: "fetch")
+        public static let terminal = Hint(keys: ["⌘T"], label: "terminal")
+        public static let addRepo = Hint(keys: ["⌘O"], label: "add repo")
+        /// A repo whose status isn't read: missing, failed, needing approval.
+        public static let repo = [terminal, Hint(keys: ["⇧⌘R"], label: "Finder"), addRepo]
+        public static let welcome = [addRepo]
     }
 
     /// Why an action is disabled (§3.1).
@@ -219,6 +222,14 @@ public enum Strings {
     /// Why Push did nothing (§5.6).
     public enum Push {
         public static let noOrigin = "This repo has no remote named origin."
+    }
+
+    /// A merge that was aborted because of conflicts (§5.4). `upstream` is shown `Visible`.
+    public enum Merge {
+        public static func conflicts(upstream: String, files: Int) -> String {
+            let count = files == 1 ? "1 file" : "\(files) files"
+            return "Merging \(upstream) would cause conflicts in \(count). Nothing was changed."
+        }
     }
 
     /// The line under a repo's header (§3.1).
@@ -300,5 +311,21 @@ public enum Strings {
             default: "The file couldn't be written."
             }
         }
+    }
+
+    /// Fetching (§5.2): the line under the header's Fetch button, and the footer's pills.
+    public enum Fetch {
+        public static let notYet = "Not fetched yet"
+        public static let justNow = "Fetched just now"
+        public static func minutesAgo(_ minutes: Int) -> String { "Fetched \(minutes) min ago" }
+        public static func hoursAgo(_ hours: Int) -> String { "Fetched \(hours) h ago" }
+        public static func daysAgo(_ days: Int) -> String {
+            days == 1 ? "Fetched 1 day ago" : "Fetched \(days) days ago"
+        }
+        public static func fetching(_ repos: Int) -> String {
+            repos == 1 ? "Fetching 1 repo…" : "Fetching \(repos) repos…"
+        }
+        public static let offline = "Offline"
+        public static let tryAgain = "Try Again"
     }
 }

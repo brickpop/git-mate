@@ -2,13 +2,16 @@ import GitMateCore
 import SwiftUI
 
 /// The hint bar at the bottom (HeadsUp's footer): keyboard hints on the left, or, for 2.6 s, the
-/// model's latest notice or the window's reason why ⌘↩ did nothing in their place.
+/// model's latest notice or the window's reason why ⌘↩ did nothing in their place; the Fetching
+/// and Offline pills on the right.
 struct HintBar: View {
     let hints: [Hint]
     /// `AppModel.notice`: shown as a toast each time a new one comes.
     let notice: Notice?
     /// `Selection.reason`: shown the same way.
     var reason: Notice?
+    /// The model, for the pills.
+    let model: AppModel
 
     /// The text on screen now in place of the hints, until its time is up.
     private let toast = State<String?>(initialValue: nil)
@@ -26,6 +29,7 @@ struct HintBar: View {
                 }
             }
             Spacer(minLength: 0)
+            FooterPills(model: model)
         }
         .font(.system(size: HUDStyle.Footer.fontSize))
         .foregroundStyle(.tertiary)
@@ -59,6 +63,46 @@ private struct HintView: View {
             }
             Text(hint.label)
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Fetching 3 repos…" while any repo fetches, and "Offline" while the network is down (§5.2).
+private struct FooterPills: View {
+    let model: AppModel
+
+    var body: some View {
+        let fetching = model.repos.filter { $0.activity == .fetch }.count
+        HStack(spacing: HUDStyle.Pill.gap) {
+            if fetching > 0 {
+                Pill(text: Strings.Fetch.fetching(fetching)) {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            if model.isOffline {
+                Pill(text: Strings.Fetch.offline) {
+                    Image(systemName: Symbols.offline)
+                }
+            }
+        }
+    }
+}
+
+/// One pill (HeadsUp's StatusPill): 22 pt, an icon and semibold text on the raised fill.
+private struct Pill<Icon: View>: View {
+    let text: String
+    @ViewBuilder var icon: Icon
+
+    var body: some View {
+        HStack(spacing: HUDStyle.Pill.iconGap) {
+            icon.accessibilityHidden(true)
+            Text(text).monospacedDigit()
+        }
+        .font(.system(size: HUDStyle.Footer.fontSize, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, HUDStyle.Pill.padding)
+        .frame(height: HUDStyle.Pill.height)
+        .background(HUDStyle.Colors.raise2, in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }

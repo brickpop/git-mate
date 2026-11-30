@@ -23,7 +23,8 @@ import Testing
     @Test func aWriteRoundTripsInOrderAndIsPrivate() throws {
         let entries = [
             RepoEntry(path: "/b/second", allowedConfig: nil),
-            RepoEntry(path: "/a/first", allowedConfig: ["core.sshcommand=ssh -i ~/.ssh/work"]),
+            RepoEntry(
+                path: "/a/first", allowedConfig: ["core.sshcommand=ssh -i ~/.ssh/work"], fetchedByUser: true),
         ]
         #expect(file.write(entries) == nil)
         #expect(try file.load().get() == entries)
@@ -32,8 +33,22 @@ import Testing
         #expect(stat(folder.path + "/repos.json", &info) == 0 && info.st_mode & 0o777 == 0o600)
         let text = try String(contentsOfFile: folder.path + "/repos.json", encoding: .utf8)
         #expect(text.contains("\"version\" : 1") && !text.contains("\\/"))
-        // allowedConfig is left out when there is none.
+        // allowedConfig and fetchedByUser are left out when there is none, or it is false.
         #expect(text.components(separatedBy: "allowedConfig").count == 2)
+        #expect(text.components(separatedBy: "fetchedByUser").count == 2)
+    }
+
+    @Test func aFileWrittenBeforeFetchedByUserStillLoads() throws {
+        try FileManager.default.createDirectory(atPath: folder.path, withIntermediateDirectories: true)
+        chmod(folder.path, 0o700)
+        let old =
+            #"{ "version": 1, "repos": [ { "path": "/a", "allowedConfig": ["user.name=Me"] }, { "path": "/b" } ] }"#
+        try Data(old.utf8).write(to: folder.appendingPathComponent("repos.json"))
+        chmod(folder.path + "/repos.json", 0o600)
+        #expect(
+            try file.load().get() == [
+                RepoEntry(path: "/a", allowedConfig: ["user.name=Me"]), RepoEntry(path: "/b"),
+            ])
     }
 
     @Test func aBrokenFileIsAProblemAndIsLeftAsItIs() throws {

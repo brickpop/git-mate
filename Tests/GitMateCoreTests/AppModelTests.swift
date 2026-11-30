@@ -246,12 +246,14 @@ import Testing
         #expect(!runs.isEmpty)
         for run in runs {
             #expect(run.background)
-            #expect(["rev-parse", "config", "status", nil].contains(run.subcommand), "\(run.arguments)")
+            #expect(["rev-parse", "config", "status", "fetch", nil].contains(run.subcommand), "\(run.arguments)")
             #expect(run.environment["GIT_OPTIONAL_LOCKS"] == "0")
+            #expect(run.environment["GCM_INTERACTIVE"] == "never" && run.environment["SSH_ASKPASS_REQUIRE"] == "never")
             #expect(run.environment["GIT_TERMINAL_PROMPT"] == "0")
             #expect(run.environment["GIT_EDITOR"] == ":" && run.environment["GIT_PAGER"] == "cat")
-            if run.subcommand == "status" {
-                #expect(Array(run.arguments.prefix(4)) == RepoConfig.backgroundOverrides)
+            if run.subcommand == "status" || run.subcommand == "fetch" {
+                #expect(
+                    Array(run.arguments.prefix(RepoConfig.backgroundOverrides.count)) == RepoConfig.backgroundOverrides)
             }
         }
     }
@@ -270,10 +272,11 @@ import Testing
 
         // A change of the superproject's own, so the selected repo's sizes are read too (Scan A1).
         box.temp.write("top/a.txt", "a\n")
+        // Fetched by the user before, so it is fetched automatically too (§5.2).
+        box.listFetched([repo])
 
         let runner = RecordingRunner()
         let model = await started(runner)
-        _ = await model.add([url(repo)])
         try #require(model.repos.first).select()
         await model.idle()
         #expect(status(model.repos.first)?.changes == [Change(path: "a.txt", kind: .untracked)])
@@ -290,15 +293,20 @@ import Testing
                 == [Change(path: "a.txt", kind: .untracked), Change(path: "sub", kind: .submodule)])
         #expect(!FileManager.default.fileExists(atPath: mark))
 
-        // Every background git command that looks at the work tree keeps out of the submodules.
-        // Only `rev-parse` and `config`, which don't, may leave the flag out; a new command must
-        // be added to one list or the other.
-        let reads = runner.requests.filter {
+        // Every background git command keeps out of the submodules: reads of the work tree with
+        // `--ignore-submodules=dirty`, the fetch with `--no-recurse-submodules`. Only `rev-parse`
+        // and `config`, which touch neither, may leave the flag out; a new command must be added
+        // here.
+        let flags = [
+            "status": "--ignore-submodules=dirty", "diff": "--ignore-submodules=dirty",
+            "fetch": "--no-recurse-submodules",
+        ]
+        let runs = runner.requests.filter {
             $0.background && $0.subcommand != nil && !["rev-parse", "config"].contains($0.subcommand)
         }
-        #expect(Set(reads.compactMap(\.subcommand)) == ["status", "diff"])
-        for read in reads {
-            #expect(read.arguments.contains("--ignore-submodules=dirty"), "\(read.arguments)")
+        #expect(Set(runs.compactMap(\.subcommand)) == Set(flags.keys))
+        for run in runs {
+            #expect(run.arguments.contains(flags[run.subcommand ?? ""] ?? "?"), "\(run.arguments)")
         }
     }
 
