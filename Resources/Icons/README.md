@@ -1,6 +1,6 @@
 # Icons
 
-The source (SVG) is `source/AppIcon.svg`, a placeholder for now. The file the app uses is `Resources/AppIcon.icns`, the app icon at 16–1024 px, named by `CFBundleIconFile = AppIcon` in Info.plist.
+The source (SVG) is `source/AppIcon.svg`: a branch that leaves main and joins it again, drawn as white outlines (lines and hollow points, one color) on a dark gradient square. The file the app uses is `Resources/AppIcon.icns`, the app icon at 16–1024 px, named by `CFBundleIconFile = AppIcon` in Info.plist.
 
 ## Rebuilding
 

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Placeholder: a branch that forks and joins again, on a rounded square. -->
+  <!-- A branch that leaves main and joins it again: white outlines on a dark rounded square. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#3a3f4b"/>
@@ -7,13 +7,11 @@
     </linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <g fill="none" stroke="#f05133" stroke-width="56" stroke-linecap="round">
-    <path d="M400 300 V724"/>
-    <path d="M624 380 C624 520 400 520 400 600"/>
-  </g>
-  <g fill="#f5f5f7">
-    <circle cx="400" cy="300" r="72"/>
-    <circle cx="400" cy="724" r="72"/>
-    <circle cx="624" cy="340" r="72"/>
+  <g fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round">
+    <circle cx="384" cy="300" r="68"/>
+    <circle cx="640" cy="300" r="68"/>
+    <circle cx="384" cy="724" r="68"/>
+    <path d="M384 368 V656"/>
+    <path d="M640 368 C640 490 384 470 384 600"/>
   </g>
 </svg>
