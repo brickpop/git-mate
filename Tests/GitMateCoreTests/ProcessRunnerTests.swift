@@ -85,7 +85,7 @@ import Testing
                 "sh -c 'echo $$ > child.pid; trap \"\" TERM; exec sleep 30' & sleep 30",
                 timeout: .milliseconds(300)))
         #expect(result.ending == .timedOut)
-        #expect(clock.now - started < .seconds(5))
+        #expect(clock.now - started < .seconds(15))  // far below the 30 s sleep; loose for a busy CI runner
         let child = try String(contentsOfFile: temp.at("child.pid"), encoding: .utf8)
         let pid = try #require(Int32(child.trimmingCharacters(in: .whitespacesAndNewlines)))
         // The child is gone, or a zombie its parent left (no init reaps it in a container).
@@ -99,7 +99,9 @@ import Testing
         // Like an ssh ControlPersist master: it outlives git, holding git's stdout.
         let result = await POSIXProcessRunner().run(sh("sleep 20 & echo done"))
         #expect(result.succeeded && String(decoding: result.stdout, as: UTF8.self) == "done\n")
-        #expect(clock.now - started < .seconds(3))
+        // About drainGrace (1 s) here; the bound is loose so a busy CI runner can't fail it, and
+        // still far below the child's 20 s, which is what this test is about.
+        #expect(clock.now - started < .seconds(10))
     }
 
     @Test func tooMuchOutputKillsTheProcess() async {
@@ -117,7 +119,7 @@ import Testing
         task.cancel()
         let result = await task.value
         #expect(result.ending == .cancelled)
-        #expect(clock.now - started < .seconds(5))
+        #expect(clock.now - started < .seconds(15))  // far below the 30 s sleep; loose for a busy CI runner
     }
 
     @Test func aProgramThatCantStartSaysWhy() async {
