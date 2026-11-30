@@ -75,8 +75,8 @@ just lint     # the project's rules and the formatting
 
 ## Contributing
 
-Before you send a pull request, run `just lint` and `just test`; CI runs both on Linux and
-builds the app on macOS. The code keeps the logic in `GitMateCore`, which builds and is tested on
+Before you send a pull request, run `just lint` and `just test`; CI runs both and builds the
+app on macOS. The code keeps the logic in `GitMateCore`, which builds and is tested on
 Linux, and the macOS shell in `GitMateApp`.
 
 ## License

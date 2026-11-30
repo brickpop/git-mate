@@ -114,17 +114,13 @@ or delete those tags. A pushed `v*` tag publishes a release, so it is the releas
 - **The macOS jobs need Swift 6.4 or newer.** They run on GitHub's `xcode-27` image, whose
   default Xcode is 27 with Swift 6.4 ([runner-images#14404](https://github.com/actions/runner-images/issues/14404)).
   With an older Swift, the jobs fail at once with `tools/swift.sh`'s message.
-- **`ubuntu-24.04-arm` runners are free for public repositories only.** For a private repository
-  they are billed, or the Linux job must move to another runner.
 
 ### What is pinned
 
-- GitHub actions (`actions/checkout`, `actions/cache`) are pinned by full commit, with their tag
+- GitHub actions (`actions/checkout`) are pinned by full commit, with their tag
   in a comment. To update one, take the commit of its new release tag.
 - On macOS, `just` is a pinned release whose SHA-256 is checked before it runs
   (`.github/scripts/install-just.sh`).
-- **Not pinned:** `just` on CI's Linux job comes from `apt`, at whatever version Ubuntu has that
-  day. It runs only the lint and the tests, never the release.
 - The runners' images (Xcode, Swift, the OS) are GitHub's, and change when GitHub updates them.
 
 ## Other builds

@@ -64,11 +64,11 @@ core's fixtures (one repo per state, answered by a fake git).
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `just lint` and
-`just test` on Linux (arm64, with the toolchain from `just setup-swift`), and `just test` and
-`just app` on macOS, on GitHub's `xcode-27` image, whose default Xcode is 27 with Swift 6.4.
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `just lint`,
+`just test` and `just app` on macOS, on GitHub's `xcode-27` image, whose default Xcode is 27 with Swift 6.4.
 Pull requests always use that image; pushes to `main` may use another runner through the
 repository variable `MACOS_RUNNER`. The build stops with a clear message if the runner's Swift
-is older than 6.4. Releases are made by
+is older than 6.4. CI doesn't run on Linux: GitMate ships for macOS only, and Linux is only where
+the team runs the core's tests. Releases are made by
 `.github/workflows/release.yml`: see [RELEASE.md](RELEASE.md), which also covers what CI pins
 and the runners' limits.

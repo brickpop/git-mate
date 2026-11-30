@@ -1,8 +1,8 @@
-# Checks every push to main and every pull request: the lint and the tests on Linux, where the
-# team works, and the app build and the tests on macOS, the platform GitMate ships for.
+# Checks every push to main and every pull request on macOS, the platform GitMate ships for:
+# the lint, the tests and the app build. (Linux runs the tests locally, through
+# `just setup-swift`, but isn't checked here: shipping for Linux isn't a goal.)
 #
-# Actions are pinned by commit, with their tag in a comment. Linux's just comes from apt,
-# unpinned (docs/RELEASE.md).
+# Actions are pinned by commit, with their tag in a comment.
 name: CI
 
 on:
@@ -18,27 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Lint and test (Linux)
-    # tools/swift-linux.lock pins Linux aarch64 builds of Swift.
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install just
-        run: sudo apt-get update && sudo apt-get install -y just
-      - name: Cache the Swift toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/gitmate
-          key: swift-linux-arm64-${{ hashFiles('tools/swift-linux.lock') }}
-      - run: just setup-swift
-      - run: just lint
-      - run: just test
-
   macos:
-    name: Build and test (macOS)
+    name: Lint, test and build (macOS)
     # Pull requests always run on GitHub's own runner: code from a fork must never reach a
     # self-hosted machine. Pushes to main may use another runner through the MACOS_RUNNER
     # variable. xcode-27 is GitHub's image whose default Xcode is 27, with Swift 6.4. The build
@@ -52,5 +33,6 @@ jobs:
       - name: Install just (pinned, checksum verified)
         run: .github/scripts/install-just.sh
       - run: swift --version
+      - run: just lint
       - run: just test
       - run: just app
