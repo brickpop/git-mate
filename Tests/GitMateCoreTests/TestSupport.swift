@@ -34,6 +34,24 @@ final class TempFolder {
     }
 }
 
+/// Holds work back until the test opens it, so no test depends on how fast the machine is.
+@MainActor final class Gate {
+    private var isOpen = false
+
+    /// Returns once the gate opens, or after a minute, like `waitUntil`.
+    func wait() async { await waitUntil { isOpen } }
+
+    func open() { isOpen = true }
+}
+
+/// Waits until `condition` holds, looking every 10 ms. It gives up after a minute, so a regression
+/// fails the test's next expectation instead of hanging it.
+func waitUntil(isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(60)
+    while !condition() && clock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
+}
+
 /// Runs the real git for setting up test repos, with no global or system config, so the
 /// machine's own (signing, hooks) can't change what the tests see.
 enum TestGit {
@@ -125,6 +143,23 @@ final class GitSandbox {
         return (upstream, temp.at(name))
     }
 
+    /// A pre-commit hook in `repo` that pauses until the test releases it, or a minute at most.
+    func pausedPreCommit(in repo: String) -> PausedHook {
+        let hook = PausedHook(log: temp.at("hook-runs"), releaseFile: temp.at("hook-release"))
+        let file = repo + "/.git/hooks/pre-commit"
+        try! Data(
+            """
+            #!/bin/sh
+            echo ran >> '\(hook.log)'
+            i=0
+            while [ ! -e '\(hook.releaseFile)' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+
+            """.utf8
+        ).write(to: URL(fileURLWithPath: file))
+        chmod(file, 0o755)
+        return hook
+    }
+
     /// Commits `text` to `file` in `repo`, and pushes it when the repo is `upstream`.
     func commit(_ file: String, _ text: String, in repo: String, push: Bool = false) {
         try! Data(text.utf8).write(to: URL(fileURLWithPath: repo + "/" + file))
@@ -132,6 +167,20 @@ final class GitSandbox {
         git(["commit", "-q", "-m", "Change \(file)"], in: repo)
         if push { git(["push", "-q"], in: repo) }
     }
+}
+
+/// A hook made by `GitSandbox.pausedPreCommit`.
+struct PausedHook {
+    /// Gets a line each time the hook runs.
+    let log: String
+    /// The hook goes on once this file exists.
+    let releaseFile: String
+
+    /// How many times the hook has run.
+    var runs: Int { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
+
+    /// Lets every paused run, and every later one, go on.
+    func release() { _ = FileManager.default.createFile(atPath: releaseFile, contents: nil) }
 }
 
 /// A runner that runs every request for real and records it.

@@ -122,7 +122,7 @@ import Testing
         let model = AppModel(ports: Fixture.ports([.fetching]))
         model.start()
         let repo = try #require(model.repos.first)
-        for _ in 0..<100 where repo.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { repo.activity != nil }
         #expect(repo.activity == .fetch)
         #expect(!repo.needsAttention)
         #expect(repo.availability(.commit) == .hidden && repo.availability(.fetch) == .enabled)
@@ -134,7 +134,7 @@ import Testing
         let model = AppModel(ports: Fixture.ports([.fetching]))
         model.start()
         let repo = try #require(model.repos.first)
-        for _ in 0..<100 where repo.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { repo.activity != nil }
         #expect(repo.activity == .fetch)
 
         repo.loadBranches(now: false)
@@ -143,7 +143,7 @@ import Testing
         #expect(repo.branches == nil)
 
         repo.loadBranches()
-        for _ in 0..<100 where repo.branches == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { repo.branches != nil }
         #expect(repo.branches == ["main", "feature/sidebar", "fix/login"])
         #expect(repo.activity != .fetch)
     }

@@ -154,19 +154,20 @@ import Testing
 
     @Test func pressingCommitTwiceCommitsOnce() async throws {
         let repo = box.repo("twice")
-        box.temp.write("twice/.git/hooks/pre-commit", "#!/bin/sh\nsleep 0.3\n")
-        chmod(repo + "/.git/hooks/pre-commit", 0o755)
+        let hook = box.pausedPreCommit(in: repo)
         box.temp.write("twice/a.txt", "a\n")
         let (model, item) = try await open(repo)
         item.editMessage("Once")
         async let first = item.commit()
-        try await Task.sleep(for: .milliseconds(50))
+        await waitUntil { hook.runs > 0 }
         #expect(item.availability(.commit) == .disabled(reason: "Committing…"))
         #expect(item.commandReturn == .none(reason: "Committing…"))
         let second = await item.commit()
+        hook.release()
         #expect(await first && !second)
         await model.idle()
         #expect(box.git(["rev-list", "--count", "HEAD"], in: repo) == "2\n")
+        #expect(hook.runs == 1)
     }
 
     @Test func anEmptySelectionStagesNothing() async throws {

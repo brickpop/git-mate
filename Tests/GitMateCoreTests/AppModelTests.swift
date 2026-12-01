@@ -337,16 +337,16 @@ import Testing
     final class FakeGitState: @unchecked Sendable {
         private let lock = NSLock()
         private var value: (path: String, version: String?)
-        private var wait: Duration = .zero
+        private var gate: Gate?
         init(path: String, version: String?) { value = (path, version) }
         var current: (path: String, version: String?) {
             get { lock.withLock { value } }
             set { lock.withLock { value = newValue } }
         }
-        /// How long `--version` takes to answer.
-        var delay: Duration {
-            get { lock.withLock { wait } }
-            set { lock.withLock { wait = newValue } }
+        /// When set, `--version` answers only once it opens.
+        var answer: Gate? {
+            get { lock.withLock { gate } }
+            set { lock.withLock { gate = newValue } }
         }
     }
 
@@ -366,7 +366,7 @@ import Testing
                 return GitResult(exit: .code(0), stdout: Data("\n\(name)_BEGIN\nPATH=\(path)\0\n\(name)_END\n".utf8))
             }
             if request.arguments == ["--version"] {
-                try? await Task.sleep(for: state.delay)
+                await state.answer?.wait()
                 guard let version else { return GitResult(exit: .code(1), stderr: Data("xcrun: error\n".utf8)) }
                 return GitResult(exit: .code(0), stdout: Data(version.utf8))
             }
@@ -420,10 +420,12 @@ import Testing
         let old = try #require(model.gitProblem)
 
         state.current = ("/usr/bin", "git version 2.47.0\n")
-        state.delay = .milliseconds(300)
+        let answer = Gate()
+        state.answer = answer
         model.windowBecameKey()
-        try await Task.sleep(for: .milliseconds(100))
+        await waitUntil { runner.requests.filter { $0.arguments == ["--version"] }.count == 2 }
         #expect(model.gitProblem == old)  // no flicker while git answers
+        answer.open()
         await model.idle()
         #expect(model.gitProblem == nil)
         #expect(runner.requests.filter { $0.arguments.first == "-l" }.count == 1)

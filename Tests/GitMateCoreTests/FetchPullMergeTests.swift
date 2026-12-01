@@ -111,12 +111,12 @@ import Testing
     }
 
     @Test func aRepoHasOneAutomaticFetchAtATime() async throws {
-        // Each automatic fetch takes a moment; focus, a selection and the network come while it
-        // runs (Revy 1).
+        // Focus, a selection and the network come while the automatic fetch runs (Revy 1).
         let fixture = Fixture.runner()
+        let answer = Gate()
         let runner = FakeRunner { request in
             if request.subcommand == "fetch" {
-                try? await Task.sleep(for: .milliseconds(300))
+                await answer.wait()
                 return GitResult(exit: .code(0))
             }
             return await fixture.run(request)
@@ -128,11 +128,12 @@ import Testing
                 environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
         model.start()
         let item = try #require(model.repos.first)
-        for _ in 0..<100 where item.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { item.activity != nil }
         #expect(item.activity == .fetch)
         model.windowBecameKey()
         item.select()
         model.networkChanged(online: true)
+        answer.open()
         await model.idle()
         #expect(runner.requests.filter { $0.subcommand == "fetch" }.count == 1)
     }
@@ -355,7 +356,7 @@ import Testing
                 environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
         model.start()
         let item = try #require(model.repos.first)
-        for _ in 0..<100 where item.activity == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { item.activity != nil }
         #expect(item.activity == .fetch)
 
         item.fetch()
@@ -367,16 +368,16 @@ import Testing
 
     @Test func aFetchDoesntHideAMutatingAction() async throws {
         let (_, repo) = box.cloned("clone")
-        box.temp.write("clone/.git/hooks/pre-commit", "#!/bin/sh\nsleep 0.3\n")
-        chmod(repo + "/.git/hooks/pre-commit", 0o755)
+        let hook = box.pausedPreCommit(in: repo)
         box.temp.write("clone/a.txt", "a\n")
         let (model, item) = try await open(repo)
         item.editMessage("Add a")
         async let committed = item.commit()
-        try await Task.sleep(for: .milliseconds(50))
+        await waitUntil { hook.runs > 0 }
         item.fetch()
         #expect(item.activity == .commit)
         #expect(item.availability(.commit) == .disabled(reason: "Committing…"))
+        hook.release()
         #expect(await committed)
         await model.idle()
         #expect(item.activity == nil && item.lastFetch == clock.now)

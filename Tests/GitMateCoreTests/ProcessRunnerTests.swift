@@ -89,7 +89,7 @@ import Testing
         let child = try String(contentsOfFile: temp.at("child.pid"), encoding: .utf8)
         let pid = try #require(Int32(child.trimmingCharacters(in: .whitespacesAndNewlines)))
         // The child is gone, or a zombie its parent left (no init reaps it in a container).
-        try await Task.sleep(for: .milliseconds(200))
+        await waitUntil { kill(pid, 0) != 0 || isZombie(pid) }
         #expect(kill(pid, 0) != 0 || isZombie(pid))
     }
 

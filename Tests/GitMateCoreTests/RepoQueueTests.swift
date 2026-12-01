@@ -50,15 +50,19 @@ import Testing
     @Test func aUserJobCancelsARunningInterruptibleBackgroundJob() async {
         let queue = RepoQueue(slots: BackgroundSlots())
         let log = Log()
+        let started = Gate()
         queue.add(.action(.fetch), user: false, interruptible: true) {
+            started.open()
             do {
-                try await Task.sleep(for: .seconds(10))
+                // The commit is added while this runs, so only cancellation ends it early. Without
+                // it, the test fails after a minute instead of hanging.
+                try await Task.sleep(for: .seconds(60))
                 log.lines.append("fetch finished")
             } catch {
                 log.lines.append("fetch cancelled")
             }
         }
-        try? await Task.sleep(for: .milliseconds(20))
+        await started.wait()
         queue.add(.action(.commit), user: true) { log.lines.append("commit") }
         await queue.idle()
         #expect(log.lines == ["fetch cancelled", "commit"])
@@ -67,20 +71,27 @@ import Testing
     @Test func atMostFourBackgroundJobsRunAcrossRepos() async {
         let slots = BackgroundSlots()
         let queues = (0..<10).map { _ in RepoQueue(slots: slots) }
+        let fourRunning = Gate()
+        let finish = Gate()
         var running = 0
         var most = 0
         for queue in queues {
             queue.add(.refresh, user: false) {
                 running += 1
                 most = max(most, running)
-                try? await Task.sleep(for: .milliseconds(20))
+                if running == 4 { fourRunning.open() }
+                await finish.wait()
                 running -= 1
             }
         }
-        // A user job doesn't wait for a slot.
+        await fourRunning.wait()
+        // A user job doesn't wait for a slot: it runs while all four are taken.
         let userQueue = RepoQueue(slots: slots)
         var userRanWhileFull = false
-        userQueue.add(.action(.commit), user: true) { userRanWhileFull = running == 4 }
+        userQueue.add(.action(.commit), user: true) {
+            userRanWhileFull = running == 4
+            finish.open()
+        }
         for queue in queues + [userQueue] { await queue.idle() }
         #expect(most == 4)
         #expect(userRanWhileFull)
