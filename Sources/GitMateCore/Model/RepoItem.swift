@@ -91,7 +91,7 @@ public final class RepoItem {
 
     /// The repo became selected in the window: it is read again, with its change sizes (for the
     /// message) and its recent commits, and fetched when due (§5.2). Moving through the list
-    /// fetches each repo at most once a minute.
+    /// fetches each repo at most once every 8 minutes.
     public func select() {
         model?.selected(self)
         refresh()

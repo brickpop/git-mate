@@ -10,13 +10,13 @@ import Testing
     private let clock = ManualClock()
     private let runner = RecordingRunner()
 
-    /// The model started on `repo`, which the user fetched once before (§5.2), so the start
-    /// fetches it; every queue done.
+    /// The model started on `repo`, which the user fetched once before (§5.2), and selected
+    /// like the app does at launch, so it is fetched; every queue done.
     private func open(_ repo: String, offline: Bool = false) async throws -> (AppModel, RepoItem) {
         box.listFetched([repo])
         let model = AppModel(ports: box.ports(runner: runner, clock: clock))
         if offline { model.networkChanged(online: false) }
-        model.start()
+        model.startSelectingFirst()
         await model.idle()
         return (model, try #require(model.repos.first))
     }
@@ -97,7 +97,7 @@ import Testing
                 runner: runner, dataFolder: URL(fileURLWithPath: box.temp.at("data")),
                 cacheFolder: URL(fileURLWithPath: box.temp.at("cache")), environment: environment, home: box.home,
                 loginShell: "/bin/false", clock: clock))
-        model.start()
+        model.startSelectingFirst()
         await model.idle()
         let item = try #require(model.repos.first)
         #expect(fetches.map(\.background) == [true])
@@ -126,7 +126,7 @@ import Testing
             ports: AppModel.Ports(
                 runner: runner, dataFolder: base.dataFolder, cacheFolder: base.cacheFolder,
                 environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
-        model.start()
+        model.startSelectingFirst()
         let item = try #require(model.repos.first)
         await waitUntil { item.activity != nil }
         #expect(item.activity == .fetch)
@@ -166,14 +166,14 @@ import Testing
         await model.idle()
         #expect(item.fetchedByUser)
         #expect(status(item)?.upstream?.behind == 1)
-        await focus(after: 5, model)
+        await focus(after: 9, model)
         #expect(fetches.map(\.background) == [false, true])
 
         // Saved: the next launch fetches it by itself.
         let json = try String(contentsOfFile: box.temp.at("data/repos.json"), encoding: .utf8)
         #expect(json.contains("\"fetchedByUser\" : true"))
         let next = AppModel(ports: box.ports(runner: runner, clock: clock))
-        next.start()
+        next.startSelectingFirst()
         await next.idle()
         #expect(next.repos.first?.fetchedByUser == true)
         #expect(fetches.map(\.background) == [false, true, true])
@@ -222,49 +222,99 @@ import Testing
         #expect(fetches.count == 1)
     }
 
-    @Test func focusFetchesOnlyAfterAMinute() async throws {
+    @Test func focusFetchesOnlyAfterEightMinutes() async throws {
         let (_, repo) = box.cloned("clone")
         let (model, _) = try await open(repo)
         #expect(fetches.count == 1)
 
-        await focus(after: 0.5, model)
+        await focus(after: 4, model)
         #expect(fetches.count == 1)
-        await focus(after: 31.0 / 60, model)
+        await focus(after: 4.1, model)
         #expect(fetches.count == 2)
     }
 
-    @Test func selectingARepoFetchesItAtMostOnceAMinute() async throws {
+    /// Two fetched repos, started and idle, with the first one selected (as at launch): only it
+    /// was fetched.
+    private func openTwo(select: Bool = true) async throws -> (AppModel, RepoItem, RepoItem) {
+        let (_, first) = box.cloned("first")
+        box.git(["clone", "-q", box.temp.at("remote.git"), "second"], in: box.temp.path)
+        box.listFetched([first, box.temp.at("second")])
+        let model = AppModel(ports: box.ports(runner: runner, clock: clock))
+        if select { model.startSelectingFirst() } else { model.start() }
+        await model.idle()
+        #expect(fetches.count == (select ? 1 : 0))
+        if select { #expect(fetches.last?.directory == model.repos[0].id.path) }
+        return (model, model.repos[0], model.repos[1])
+    }
+
+    @Test func focusFetchesTheSelectedRepoWhenItsFetchIsOld() async throws {
+        let (model, a, _) = try await openTwo()
+        let before = fetches.count
+        await focus(after: 9, model)
+        #expect(fetches.count == before + 1 && fetches.last?.directory == a.id.path)
+    }
+
+    @Test func focusDoesNotFetchTheSelectedRepoWhenItsFetchIsFresh() async throws {
+        let (model, _, _) = try await openTwo()
+        let before = fetches.count
+        await focus(after: 7, model)
+        #expect(fetches.count == before)
+    }
+
+    @Test func focusReadsEveryRepoButFetchesOnlyTheSelectedOne() async throws {
+        let (model, a, b) = try await openTwo()
+        let before = (fetches.count, runner.requests.count)
+        await focus(after: 9, model)
+        let newRequests = runner.requests.dropFirst(before.1)
+        let fetched = Set(newRequests.filter { $0.subcommand == "fetch" }.map(\.directory))
+        let read = Set(newRequests.filter { $0.subcommand == "status" }.map(\.directory))
+        #expect(fetched == [a.id.path])
+        #expect(read == [a.id.path, b.id.path])
+    }
+
+    @Test func focusWithNoSelectionFetchesNothing() async throws {
+        let (model, _, _) = try await openTwo(select: false)
+        let before = fetches.count
+        await focus(after: 9, model)
+        #expect(fetches.count == before)
+    }
+
+    @Test func selectingARepoFetchesItAtMostOnceEveryEightMinutes() async throws {
         let (upstream, first) = box.cloned("first")
         box.git(["clone", "-q", box.temp.at("remote.git"), "second"], in: box.temp.path)
         let second = box.temp.at("second")
         box.listFetched([first, second])
         let model = AppModel(ports: box.ports(runner: runner, clock: clock))
-        model.start()
+        model.startSelectingFirst()
         await model.idle()
         let (a, b) = (model.repos[0], model.repos[1])
         let atStart = fetches.count
-        #expect(atStart == 2)
+        #expect(atStart == 1)
 
-        // Fresh from the start: moving through the list doesn't fetch again within the minute.
-        b.select()
-        a.select()
-        b.select()
-        await model.idle()
-        #expect(fetches.count == atStart)
-
-        // A minute later, selecting a repo fetches that one only, and shows what's new.
-        box.commit("new.txt", "new\n", in: upstream, push: true)
-        clock.advance(by: 61)
+        // Only the selected repo was fetched at launch; selecting the other one fetches it once.
         b.select()
         await model.idle()
         #expect(fetches.count == atStart + 1 && fetches.last?.directory == second)
+        // Both are fresh now: moving through the list doesn't fetch again.
+        a.select()
+        b.select()
+        a.select()
+        await model.idle()
+        #expect(fetches.count == atStart + 1)
+
+        // Eight minutes later, selecting a repo fetches that one only, and shows what's new.
+        box.commit("new.txt", "new\n", in: upstream, push: true)
+        clock.advance(by: 8 * 60 + 1)
+        b.select()
+        await model.idle()
+        #expect(fetches.count == atStart + 2 && fetches.last?.directory == second)
         #expect(fetches.last?.background == true)
         #expect(status(b)?.upstream?.behind == 1 && status(a)?.upstream?.behind == 0)
         a.select()
         b.select()
         a.select()
         await model.idle()
-        #expect(fetches.count == atStart + 2)
+        #expect(fetches.count == atStart + 3)
     }
 
     @Test func nothingIsFetchedWithoutFocusOrASelection() async throws {
@@ -285,6 +335,7 @@ import Testing
         #expect(fetches.count == 1)
         #expect(item.problem?.action == .fetch)
         #expect(item.needsAttention)
+        item.select()
 
         await focus(after: 25, model)
         #expect(fetches.count == 1)
@@ -296,6 +347,7 @@ import Testing
         let (_, repo) = box.cloned("clone")
         box.git(["remote", "set-url", "origin", box.temp.at("gone.git")], in: repo)
         let (model, item) = try await open(repo)
+        item.select()
         item.fetch()
         await model.idle()
         // ⌘R runs as the user, with the repo's full config (§4.4), and may ask for credentials.
@@ -313,6 +365,7 @@ import Testing
         box.git(["remote", "set-url", "origin", box.temp.at("gone.git")], in: repo)
         let (model, item) = try await open(repo, offline: true)
         #expect(model.isOffline)
+        item.select()
         await focus(after: 5, model)
         #expect(fetches.isEmpty)
 
@@ -354,7 +407,7 @@ import Testing
             ports: AppModel.Ports(
                 runner: runner, dataFolder: base.dataFolder, cacheFolder: base.cacheFolder,
                 environment: base.environment, home: base.home, loginShell: base.loginShell, clock: clock))
-        model.start()
+        model.startSelectingFirst()
         let item = try #require(model.repos.first)
         await waitUntil { item.activity != nil }
         #expect(item.activity == .fetch)

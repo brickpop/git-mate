@@ -12,7 +12,7 @@ import Testing
     /// The model started on every fixture that settles.
     private func startedModel() async -> AppModel {
         let model = AppModel(ports: Fixture.ports(Fixture.allCases.filter { !Self.unsettled.contains($0) }))
-        model.start()
+        model.startSelectingFirst()
         await model.idle()
         return model
     }
@@ -113,14 +113,14 @@ import Testing
 @Suite struct FetchFixtureTests {
     private func item(_ fixture: Fixture) async throws -> (AppModel, RepoItem) {
         let model = AppModel(ports: Fixture.ports([fixture]))
-        model.start()
+        model.startSelectingFirst()
         await model.idle()
         return (model, try #require(model.repos.first))
     }
 
     @Test func aFetchInProgressShowsAsTheActivityAndNeedsNothing() async throws {
         let model = AppModel(ports: Fixture.ports([.fetching]))
-        model.start()
+        model.startSelectingFirst()
         let repo = try #require(model.repos.first)
         await waitUntil { repo.activity != nil }
         #expect(repo.activity == .fetch)
@@ -132,7 +132,7 @@ import Testing
     // branch menu reads them at once.
     @Test func readingBranchesAheadWaitsForTheAutomaticFetch() async throws {
         let model = AppModel(ports: Fixture.ports([.fetching]))
-        model.start()
+        model.startSelectingFirst()
         let repo = try #require(model.repos.first)
         await waitUntil { repo.activity != nil }
         #expect(repo.activity == .fetch)

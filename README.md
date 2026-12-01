@@ -35,8 +35,8 @@ and signing keys keep working.
   secrets (`.env`, keys) start unticked.
 - **Push with the same keystroke.** With nothing left to commit, **⌘↩** pushes, and publishes a
   new branch to `origin`.
-- **Fetch, pull and merge.** GitMate fetches on its own every few minutes, once you have fetched a
-  repo by hand (**⌘R**, or **⌥⌘R** for all). Pull (**⇧⌘P**) is fast-forward only; when branches
+- **Fetch, pull and merge.** GitMate fetches the repo you are looking at when its last fetch is over 8
+  minutes old, once you have fetched it by hand (**⌘R**, or **⌥⌘R** for all). Pull (**⇧⌘P**) is fast-forward only; when branches
   have diverged, Merge, or Open in Terminal. A merge that would conflict is undone, so a repo is
   never left half-merged.
 - **Branches, stash, recent commits.** Switch branch with **⌘B**, stash and pop your changes, and

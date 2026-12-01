@@ -52,10 +52,10 @@ public final class AppModel {
     /// How many repos need attention (§5.11), for the Dock badge.
     public var attentionCount: Int { repos.filter(\.needsAttention).count }
 
-    /// Smart fetch (§5.2): on focus and on selection, only repos fetched
-    /// longer than 60 s ago; after an automatic fetch fails, that repo waits 30 minutes. There is
-    /// no timer: nothing is fetched while the window isn't in use.
-    static let fetchAge: TimeInterval = 60
+    /// Smart fetch (§5.2): at launch, on focus and on selection, only the selected repo, and only
+    /// when it was fetched longer than 8 minutes ago; after an automatic fetch fails, that repo
+    /// waits 30 minutes. There is no timer: nothing is fetched while the window isn't in use.
+    static let fetchAge: TimeInterval = 8 * 60
     static let fetchPause: TimeInterval = 30 * 60
 
     private let ports: Ports
@@ -76,7 +76,8 @@ public final class AppModel {
         file = ReposFile(folder: ports.dataFolder)
     }
 
-    /// Loads `repos.json`, finds git, then reads and fetches every repo. Called at launch.
+    /// Loads `repos.json`, finds git, then reads every repo and fetches the selected one if it is due (§5.2). Called at
+    /// launch.
     public func start() {
         loadList()
         findGitThenRefresh()
@@ -89,14 +90,14 @@ public final class AppModel {
         refreshAll()
     }
 
-    /// The window became key: reads every repo again (§5.1) and fetches those due (§5.2), or,
-    /// while git can't be used, looks for it again.
+    /// The window became key: reads every repo again (§5.1) and fetches the selected repo if it
+    /// is due (§5.2), or, while git can't be used, looks for it again (then the same follows).
     public func windowBecameKey() {
         if gitProblem != nil {
             findGitThenRefresh()
         } else {
             refreshAll()
-            fetchDue()
+            fetchSelected()
         }
     }
 
@@ -275,7 +276,7 @@ public final class AppModel {
             }
             findingGit = false
             refreshAll()
-            fetchDue()
+            fetchSelected()
         }
     }
 
@@ -320,13 +321,14 @@ public final class AppModel {
         for repo in repos { repo.refresh() }
     }
 
-    /// Queues an automatic fetch of each repo that is due, unless offline (§5.2).
-    private func fetchDue() {
-        for repo in repos { fetchIfDue(repo) }
+    /// Queues an automatic fetch of the selected repo if it is due. Other repos are never
+    /// fetched by themselves (§5.2).
+    private func fetchSelected() {
+        if let repo = repos.first(where: { $0.id == selectedID }) { fetchIfDue(repo) }
     }
 
     /// Queues an automatic fetch of `repo` if it is due, unless offline or git isn't found yet
-    /// (§5.2). The repo's own rules decide the rest: fetched by the user, 60 s, the pause.
+    /// (§5.2). The repo's own rules decide the rest: fetched by the user, 8 minutes, the pause.
     func fetchIfDue(_ repo: RepoItem) {
         guard reader != nil, !isOffline else { return }
         repo.fetchIfDue(now: clock.now)

@@ -196,3 +196,12 @@ final class RecordingRunner: ProcessRunner, @unchecked Sendable {
         return await real.run(request)
     }
 }
+
+extension AppModel {
+    /// Starts like the app does: the window selects the first repo as it appears, so that repo is
+    /// fetched once git is found (§5.2).
+    func startSelectingFirst() {
+        start()
+        repos.first?.select()
+    }
+}
