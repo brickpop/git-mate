@@ -232,6 +232,22 @@ import typealias Foundation.TimeInterval
         #expect(form(status(upstream: upstream(), changes: changes))?.footerLinks.map(\.action) == [.stash])
     }
 
+    @Test func openInTerminalShowsItsKeycapAsALinkToo() {
+        let terminal = { (links: [RepoPresentation.Control]?) in links?.first { $0.action == .openInTerminal }?.key }
+        let changes = [change("a")]
+        #expect(terminal(simple(status(upstream: upstream(ahead: 2, behind: 3)))?.links) == "⌘T")
+        #expect(terminal(simple(state: .needsApproval(["core.sshcommand=x"]))?.links) == "⌘T")
+        #expect(
+            terminal(form(status(upstream: upstream(ahead: 2, behind: 3), changes: changes))?.status?.links) == "⌘T")
+        let untracked = form(status(upstream: upstream(ahead: 2, behind: 3), changes: [change("n", .untracked)]))
+        #expect(terminal(untracked?.status?.links) == "⌘T")
+        let noOrigin = Problem(
+            action: .push, summary: "This repo has no remote named origin.", details: "", offersTerminal: true)
+        #expect(terminal(form(status(upstream: nil, changes: changes), problem: noOrigin)?.status?.links) == "⌘T")
+        // Merge keeps no keycap: a stray key must not merge.
+        #expect(untracked?.status?.links.first { $0.action == .merge }?.key == nil)
+    }
+
     @Test func aFailedActionNamesTheActionBeforeGitsLine() {
         #expect(RepoPresentation.problemLine(problem(.fetch, "auth failed")) == "Couldn't fetch: auth failed")
         #expect(RepoPresentation.problemLine(problem(.commit, "hook refused")) == "Commit failed: hook refused")

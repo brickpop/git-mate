@@ -161,8 +161,9 @@ private struct BranchSelector: View {
     }
 }
 
-/// Ahead and behind on the left, ⟳ on the right: one button that fetches (⌘R). A spinner while it
-/// fetches (and greyed out), a red ⓧ after a failed fetch (a click tries again).
+/// "Fetch" on the left, ahead and behind on the right: one outline button that fetches (⌘R).
+/// "Fetching…" after a spinner while it runs (and greyed out), a red ⓧ before the label after a
+/// failed fetch (a click tries again).
 private struct SyncControl: View {
     let item: RepoItem
     let status: RepoStatus
@@ -171,11 +172,19 @@ private struct SyncControl: View {
         let upstream = status.upstream.flatMap { $0.gone ? nil : $0 }
         let fetching = item.activity == .fetch
         let failed = item.problem?.action == .fetch
+        let title = fetching ? Strings.Activity.running(.fetch) : Strings.Menu.fetch
         // It works as usual while Recent commits is open: the info bar stays visible.
         Button {
             item.fetch()
         } label: {
             HStack(spacing: HUDStyle.Info.digitGap) {
+                // A hidden copy of the longest label keeps its width, so the control (and the branch
+                // selector above it) never changes size when a fetch starts or ends.
+                ZStack(alignment: .leading) {
+                    FetchLabel(title: Strings.Activity.running(.fetch), fetching: true, failed: false).hidden()
+                    FetchLabel(title: title, fetching: fetching, failed: failed)
+                }
+                Spacer(minLength: 0)
                 if let upstream {
                     // Diverged: both in warn.
                     let diverged = upstream.ahead > 0 && upstream.behind > 0
@@ -185,18 +194,10 @@ private struct SyncControl: View {
                     }
                     .foregroundStyle(diverged ? AnyShapeStyle(HUDStyle.Colors.warn) : AnyShapeStyle(.secondary))
                 }
-                Spacer(minLength: 0)
-                if fetching {
-                    ProgressView().controlSize(.mini)
-                } else if failed {
-                    Image(systemName: Symbols.error).foregroundStyle(HUDStyle.Colors.alert)
-                } else {
-                    Image(systemName: Symbols.fetch)
-                }
             }
-            .font(.system(size: HUDStyle.bodySize))
+            // As the branch selector above it: the label in primary, medium.
+            .font(.system(size: HUDStyle.bodySize, weight: .medium))
             .monospacedDigit()
-            .foregroundStyle(.secondary)
             .outlineBox()
         }
         .buttonStyle(.plain)
@@ -205,9 +206,27 @@ private struct SyncControl: View {
         .help(RepoPresentation.syncHelp(status))
         .accessibilityLabel(
             upstream.map {
-                [Strings.Sidebar.toPush($0.ahead), Strings.Sidebar.toPull($0.behind), Strings.Menu.fetch]
-                    .joined(separator: ", ")
-            } ?? RepoPresentation.syncHelp(status))
+                [title, Strings.Sidebar.toPush($0.ahead), Strings.Sidebar.toPull($0.behind)].joined(separator: ", ")
+            } ?? (fetching ? title : RepoPresentation.syncHelp(status)))
+    }
+}
+
+/// The sync control's label: a spinner while it fetches, or a red ⓧ after a failed fetch, then
+/// its title.
+private struct FetchLabel: View {
+    let title: String
+    let fetching: Bool
+    let failed: Bool
+
+    var body: some View {
+        HStack(spacing: HUDStyle.Info.iconGap) {
+            if fetching {
+                ProgressView().controlSize(.mini)
+            } else if failed {
+                Image(systemName: Symbols.error).foregroundStyle(HUDStyle.Colors.alert)
+            }
+            Text(title)
+        }
     }
 }
 

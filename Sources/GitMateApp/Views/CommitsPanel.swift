@@ -112,7 +112,7 @@ private struct Header: View {
 }
 
 /// The open list: the last commits, newest first, the divider above the first one the upstream
-/// has. It takes focus when it opens, on its first row.
+/// has when unpushed ones come before it. It takes focus when it opens, on its first row.
 private struct CommitList: View {
     let commits: [Commit]
     let upstream: String?
@@ -131,7 +131,8 @@ private struct CommitList: View {
             let divider = upstream == nil ? nil : commits.firstIndex(where: \.isPushed)
             List(selection: selected.projectedValue) {
                 ForEach(Array(commits.enumerated()), id: \.element.hash) { index, commit in
-                    if index == divider, let upstream {
+                    // Only under unpushed commits: never the first row.
+                    if index > 0, index == divider, let upstream {
                         UpstreamDivider(name: upstream)
                             .selectionDisabled()
                     }

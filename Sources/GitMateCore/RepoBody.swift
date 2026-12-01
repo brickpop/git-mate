@@ -75,11 +75,13 @@ extension RepoPresentation {
         case details
     }
 
+    /// Open in Terminal, with its ⌘T keycap, as a main button or a link alike.
+    private static let terminal = Control(.openInTerminal, Strings.Menu.openInTerminal, key: Strings.Keys.terminal)
+
     /// The body for a repo in `state`. `availability` is the repo's own (`RepoItem.availability`).
     public static func body(
         state: RepoState, problem: Problem?, fetchedByUser: Bool, availability: (RepoAction) -> Availability
     ) -> Body {
-        let terminal = Control(.openInTerminal, Strings.Menu.openInTerminal, key: Strings.Keys.terminal)
         switch state {
         case .loading:
             return .empty
@@ -94,7 +96,7 @@ extension RepoPresentation {
                 SimpleBlock(
                     description: Strings.RepoView.needsApproval, tone: .error,
                     main: Control(.allow, Strings.Actions.allow), mainIsAccent: false,
-                    links: [Control(.openInTerminal, Strings.Menu.openInTerminal)], configKeys: keys))
+                    links: [terminal], configKeys: keys))
         case .failed(let failure):
             return .simple(
                 SimpleBlock(
@@ -148,7 +150,7 @@ extension RepoPresentation {
             tone = .warning
             main = Control(.merge, Strings.Menu.merge, availability: merge)
             accent = false
-            links.append(Control(.openInTerminal, Strings.Menu.openInTerminal))
+            links.append(terminal)
         } else if push != .hidden {
             description =
                 upstream.map { Strings.RepoView.notPushed($0.ahead) } ?? Strings.RepoView.notOnOrigin(branch)
@@ -179,7 +181,7 @@ extension RepoPresentation {
             description = problemLine(problem)
             tone = .error
             if problem.offersTerminal {
-                main = Control(.openInTerminal, Strings.Menu.openInTerminal, key: Strings.Keys.terminal)
+                main = terminal
                 accent = true
             }
             if !problem.details.isEmpty { links.insert(Control(.details, Strings.Actions.details), at: 0) }
@@ -197,7 +199,7 @@ extension RepoPresentation {
         if let problem, problem.action != .fetch {
             var links: [Control] = []
             if !problem.details.isEmpty { links.append(Control(.details, Strings.Actions.details)) }
-            if problem.offersTerminal { links.append(Control(.openInTerminal, Strings.Menu.openInTerminal)) }
+            if problem.offersTerminal { links.append(terminal) }
             return StatusLine(kind: .failed, text: problemLine(problem), links: links)
         }
         let branch = branchName(status.head)
@@ -217,13 +219,13 @@ extension RepoPresentation {
             guard merge == .enabled else {
                 return StatusLine(
                     kind: .warning, text: Strings.RepoView.divergedCommitFirst(branch: branch, upstream: upstreamName),
-                    links: [Control(.openInTerminal, Strings.Menu.openInTerminal)])
+                    links: [terminal])
             }
             return StatusLine(
                 kind: .warning,
                 text: Strings.RepoView.diverged(
                     branch: branch, upstream: upstreamName, ahead: upstream.ahead, behind: upstream.behind),
-                links: [Control(.merge, Strings.Menu.merge), Control(.openInTerminal, Strings.Menu.openInTerminal)])
+                links: [Control(.merge, Strings.Menu.merge), terminal])
         }
         let push = availability(.push)
         let pushLinks =
